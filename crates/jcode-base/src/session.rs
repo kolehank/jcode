@@ -27,6 +27,7 @@ mod model;
 mod parallel_messages;
 mod persistence;
 pub mod prewarm;
+mod reload_handoff;
 mod render;
 mod storage_paths;
 pub use crash::{
@@ -54,6 +55,9 @@ pub use render::{
 };
 pub use storage_paths::session_journal_path_from_snapshot;
 pub(crate) mod resume_cache;
+pub use reload_handoff::{
+    has_reload_handoff, prune_expired_reload_handoffs, remove_reload_handoff, save_reload_handoff,
+};
 #[cfg(test)]
 pub(crate) use storage_paths::session_path_in_dir;
 use storage_paths::{estimate_json_bytes, persist_vector_mode_label};
