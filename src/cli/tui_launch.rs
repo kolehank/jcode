@@ -134,6 +134,10 @@ mod turn_envelope_tests {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "TUI client launch maps directly from CLI flags and startup options"
+)]
 pub async fn run_tui_client(
     resume_session: Option<String>,
     startup_hints: Option<setup_hints::StartupHints>,
