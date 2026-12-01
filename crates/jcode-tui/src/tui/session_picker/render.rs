@@ -370,6 +370,11 @@ impl SessionPicker {
                     .add_modifier(Modifier::BOLD),
             ));
         }
+        let (match_hint_line, transcript_only_match) =
+            Self::search_match_hint_line(session, &highlight_tokens);
+        if transcript_only_match {
+            detail_spans.push(Span::styled("  · transcript", Style::default().fg(dimmer)));
+        }
         // A running turn is a state, not an age: show a spinner instead of
         // a stale "x ago" that would count up while the agent is busy.
         if self.session_is_streaming(session) {
@@ -383,11 +388,64 @@ impl SessionPicker {
             detail_spans.push(Span::styled(activity, Style::default().fg(dim)));
         }
         let mut rows = vec![line1, Line::from(detail_spans)];
+        if let Some(hint_line) = match_hint_line {
+            rows.push(hint_line);
+        }
         if let Some(reason_line) = Self::crash_reason_line(session) {
             rows.push(reason_line);
         }
 
         rows
+    }
+
+    fn search_match_hint_line(
+        session: &SessionInfo,
+        highlight_tokens: &[String],
+    ) -> (Option<Line<'static>>, bool) {
+        if highlight_tokens.is_empty() {
+            return (None, false);
+        }
+        let title_lower = session.title.to_lowercase();
+        let label_lower = session
+            .save_label
+            .as_deref()
+            .map(str::to_lowercase)
+            .unwrap_or_default();
+        let title_covers_all = highlight_tokens.iter().all(|token| {
+            title_lower.contains(token.as_str()) || label_lower.contains(token.as_str())
+        });
+        if title_covers_all {
+            return (None, false);
+        }
+        let label_style = Style::default().fg(rgb(130, 140, 155));
+        let text_style = Style::default().fg(rgb(155, 165, 180));
+        if let Some(intention) = session.user_intention.as_deref() {
+            let lower = intention.to_lowercase();
+            if highlight_tokens.iter().any(|t| lower.contains(t.as_str())) {
+                let compact = intention.split_whitespace().collect::<Vec<_>>().join(" ");
+                let mut spans = vec![Span::styled("  intent: ", label_style)];
+                spans.extend(Self::highlight_spans(
+                    &compact,
+                    highlight_tokens,
+                    text_style,
+                ));
+                return (Some(Line::from(spans)), false);
+            }
+        }
+        if let Some(prompt) = session.first_user_prompt.as_deref() {
+            let lower = prompt.to_lowercase();
+            if highlight_tokens.iter().any(|t| lower.contains(t.as_str())) {
+                let compact = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+                let mut spans = vec![Span::styled("  prompt: ", label_style)];
+                spans.extend(Self::highlight_spans(
+                    &compact,
+                    highlight_tokens,
+                    text_style,
+                ));
+                return (Some(Line::from(spans)), false);
+            }
+        }
+        (None, true)
     }
 
     fn render_session_item(
@@ -775,39 +833,35 @@ impl SessionPicker {
             ]
         } else if self.search_active {
             vec![
-                "type to filter".to_string(),
-                "Ctrl+J/K or ↑↓ nav".to_string(),
-                "Ctrl+W word-del".to_string(),
-                "Esc cancel".to_string(),
+                "Enter open".to_string(),
+                "Esc clear".to_string(),
+                "Ctrl+W del word".to_string(),
+                "Ctrl+J/K move".to_string(),
             ]
         } else {
-            let mut segs = Vec::with_capacity(10);
+            let mut segs = Vec::with_capacity(8);
             if self.selected_live_claude_target().is_some() {
-                segs.push("T take over live Claude".to_string());
+                segs.push("T take over Claude".to_string());
             }
             match crate::config::config().keybindings.session_picker_enter {
                 crate::config::SessionPickerResumeAction::CurrentTerminal => {
-                    segs.push("Enter in place".to_string());
+                    segs.push("Enter open".to_string());
                     segs.push("Ctrl+Enter new terminal".to_string());
                 }
                 crate::config::SessionPickerResumeAction::NewTerminal => {
                     segs.push("Enter new terminal".to_string());
-                    segs.push("Ctrl+Enter in place".to_string());
+                    segs.push("Ctrl+Enter open here".to_string());
                 }
             }
-            segs.extend(
-                [
-                    "/ search",
-                    "Space select",
-                    "y copy ID",
-                    "d debug",
-                    "h/l focus",
-                    "↑↓",
-                    "q",
-                ]
-                .into_iter()
-                .map(String::from),
-            );
+            segs.push("q close".to_string());
+            segs.push("Space select".to_string());
+            segs.push("y copy ID".to_string());
+            if self.show_test_sessions {
+                segs.push("d hide debug".to_string());
+            } else if self.hidden_test_count > 0 {
+                segs.push("d show hidden".to_string());
+            }
+            segs.push("h/l pane".to_string());
             segs
         };
         let help = Self::fit_footer_help(&help_segments, area.width.saturating_sub(2) as usize);
@@ -905,16 +959,11 @@ impl SessionPicker {
             return;
         };
 
-        let omitted = if info.omitted_crashed_count > 0 {
-            format!(" · {} older skipped", info.omitted_crashed_count)
-        } else {
-            String::new()
-        };
-        let title = format!(
-            " R restore shown group · {} relevant crashed session(s) detected{} ",
-            info.session_ids.len(),
-            omitted
-        );
+        let mut title_segments = vec![format!("R restore ({} crashed)", info.session_ids.len())];
+        if info.omitted_crashed_count > 0 {
+            title_segments.push(format!("{} older skipped", info.omitted_crashed_count));
+        }
+        let title = Self::fit_footer_help(&title_segments, area.width.saturating_sub(2) as usize);
         let names = info.display_names.join(", ");
         let body = vec![
             Line::from(vec![
@@ -985,15 +1034,13 @@ mod tests {
     #[test]
     fn fit_footer_help_drops_whole_segments_instead_of_clipping_mid_shortcut() {
         let segments: Vec<String> = [
-            "Enter in place",
+            "Enter open",
             "Ctrl+Enter new terminal",
-            "/ search",
+            "q close",
             "Space select",
             "y copy ID",
-            "d debug",
-            "h/l focus",
-            "↑↓",
-            "q",
+            "d show hidden",
+            "h/l pane",
         ]
         .into_iter()
         .map(String::from)
@@ -1005,16 +1052,17 @@ mod tests {
             "got width {}: {narrow:?}",
             narrow.width()
         );
-        assert!(narrow.contains("Enter in place"), "got: {narrow:?}");
+        assert!(narrow.contains("Enter open"), "got: {narrow:?}");
         assert!(
             narrow.contains("Ctrl+Enter new terminal"),
             "got: {narrow:?}"
         );
+        assert!(narrow.contains("q close"), "got: {narrow:?}");
         assert!(!narrow.ends_with("Ctrl+ "), "got: {narrow:?}");
 
         let wide = SessionPicker::fit_footer_help(&segments, 140);
         assert!(wide.contains("y copy ID"), "got: {wide:?}");
-        assert!(wide.contains("q "), "got: {wide:?}");
+        assert!(wide.contains("h/l pane "), "got: {wide:?}");
     }
 
     #[test]
