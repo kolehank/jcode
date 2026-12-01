@@ -85,7 +85,17 @@ fn copy_shortcut_and_result_are_visible() {
         .iter()
         .map(|cell| cell.symbol())
         .collect();
-    assert!(text.contains("y copy ID"));
+    assert!(
+        text.contains("y copy ID"),
+        "footer missing; search_active={} copy_notice={:?} onboarding={} enter={:?} width={} row1={:?}\nlastrow={:?}",
+        picker.search_active,
+        picker.copy_notice,
+        picker.onboarding_banner_active(),
+        crate::config::config().keybindings.session_picker_enter,
+        text.len(),
+        &text[text.len().saturating_sub(120)..],
+        &text[text.len().saturating_sub(240)..text.len().saturating_sub(120)]
+    );
     picker
         .handle_overlay_key(KeyCode::Char('y'), KeyModifiers::empty())
         .unwrap();
