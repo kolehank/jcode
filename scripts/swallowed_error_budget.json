@@ -1,9 +1,9 @@
 {
-  "total": 3865,
+  "total": 3866,
   "totals_by_pattern": {
-    "dot_ok": 1531,
+    "dot_ok": 1533,
     "let_underscore": 1402,
-    "unwrap_or_default": 932
+    "unwrap_or_default": 931
   },
   "tracked_files": {
     "crates/jcode-app-core/src/agent.rs": {
@@ -2381,6 +2381,11 @@
       "let_underscore": 3,
       "unwrap_or_default": 3
     },
+    "crates/jcode-tui/src/tui/app/input/reasoning_region.rs": {
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
     "crates/jcode-tui/src/tui/app/jarvis_status.rs": {
       "dot_ok": 0,
       "let_underscore": 3,
@@ -2821,6 +2826,11 @@
       "let_underscore": 0,
       "unwrap_or_default": 9
     },
+    "crates/jcode-tui/src/tui/ui_messages/todo_completion.rs": {
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
     "crates/jcode-tui/src/tui/ui_onboarding.rs": {
       "dot_ok": 0,
       "let_underscore": 0,
@@ -2949,7 +2959,7 @@
     "src/cli/dispatch.rs": {
       "dot_ok": 3,
       "let_underscore": 4,
-      "unwrap_or_default": 1
+      "unwrap_or_default": 0
     },
     "src/cli/hibernate_wait.rs": {
       "dot_ok": 0,
