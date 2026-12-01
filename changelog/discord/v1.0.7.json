@@ -1,0 +1,3 @@
+[
+  "# jcode v1.0.7\n\n**Session continuity and a smarter resume picker.** Live sessions that were never written to disk now survive reload and handoff with their working directory. The resume picker explains its ordering with match reasons and starts in search mode for `jcode --resume`; shared-server attach takes `--provider`/`--model`, `/id` shows connection identity, and `/thinking-display` applies immediately. Security: yanked crates and curve25519-dalek 5.1.0 bump.\n\nDownload: <https://github.com/kolehank/jcode/releases/tag/v1.0.7>"
+]

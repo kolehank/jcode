@@ -1,0 +1,23 @@
+{
+  "version": "1.0.7",
+  "date": "2026-12-01",
+  "title": "Live-session continuity, resume search reasons, and attach options",
+  "highlights": [
+    "Unpersisted live sessions now survive reload and handoff with their working directory, so switching clients or reattaching no longer strands work that was never written to disk",
+    "The resume picker explains its ordering with match reasons, ranks todo-plan intentions and plan titles, starts in search mode for `jcode --resume`, and keeps long footers terse instead of clipping mid-shortcut",
+    "Shared-server attach accepts `--provider` and `--model`, `/id` shows the server/client/session identity, and `/thinking-display` applies immediately"
+  ],
+  "improvements": [
+    "ACP session/fork: editors can fork a session and keep plan and worker ownership",
+    "Todo rows show \"finished Xs ago\" while live and refresh their timestamps in place",
+    "MCP tool schemas report token counts and idle re-attach no longer re-announces restored tools",
+    "Compaction preserves the actual token count; attached File diffs are not duplicated",
+    "SDK NDJSON streaming stays valid UTF-8 across chunk boundaries; DeepSeek vision chat models stay selectable"
+  ],
+  "fixes": [
+    "Context-overflow replies are distinguished from byte-size and rate limits in provider errors",
+    "Quoted exec paths no longer break the release identity check",
+    "Yanked async-executor/chacha20/clipboard-win and curve25519-dalek 5.1.0 clear cargo-audit failings",
+    "The session picker footer test matches the 52-column resume-card cap instead of asserting truncated text"
+  ]
+}
