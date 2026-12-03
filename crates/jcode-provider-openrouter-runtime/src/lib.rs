@@ -1210,6 +1210,22 @@ impl OpenRouterProvider {
         self.supports_provider_features
     }
 
+    /// Whether streaming chat requests should ask for the terminal usage chunk
+    /// (`stream_options.include_usage`). Curated OpenAI-compatible profiles opt
+    /// in; generic/custom endpoints default to no `stream_options` (some
+    /// gateways reject the field), unless `JCODE_OPENAI_INCLUDE_USAGE` pins it.
+    pub fn stream_include_usage(&self) -> bool {
+        let azure_direct = std::env::var("JCODE_RUNTIME_PROVIDER")
+            .ok()
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("azure-openai"));
+        jcode_base::provider_catalog::openai_compatible_stream_include_usage(
+            self.profile_id.as_deref(),
+            self.supports_provider_features,
+            self.builtin_azure || azure_direct,
+            self.is_jcode_subscription_runtime(),
+        )
+    }
+
     /// Human-facing label for the runtime backing this provider instance.
     ///
     /// Unlike the env-var based [`jcode_base::provider_catalog::runtime_provider_display_name`],

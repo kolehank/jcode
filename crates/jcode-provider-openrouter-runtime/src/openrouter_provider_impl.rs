@@ -153,7 +153,7 @@ impl Provider for OpenRouterProvider {
             "stream": true,
         });
 
-        if !self.supports_provider_features {
+        if self.stream_include_usage() {
             request["stream_options"] = serde_json::json!({
                 "include_usage": true,
             });
@@ -233,12 +233,18 @@ impl Provider for OpenRouterProvider {
         // Merge user-configured extra request-body fields last so they can
         // satisfy non-standard backend requirements (e.g. NVIDIA NIM
         // DeepSeek-V4 `chat_template_kwargs`) and intentionally override any
-        // jcode-generated field with the same key (issue #341).
+        // jcode-generated field with the same key (issue #341). A null value
+        // removes the generated field entirely (issue #533 follow-up), letting
+        // users drop `stream_options` for gateways that reject the key.
         if let Some(extra) = self.extra_body.as_ref()
             && let Some(request_obj) = request.as_object_mut()
         {
             for (key, value) in extra {
-                request_obj.insert(key.clone(), value.clone());
+                if value.is_null() {
+                    request_obj.remove(key);
+                } else {
+                    request_obj.insert(key.clone(), value.clone());
+                }
             }
         }
 
@@ -260,7 +266,11 @@ impl Provider for OpenRouterProvider {
                 && let Some(request_obj) = request.as_object_mut()
             {
                 for (key, value) in extra {
-                    request_obj.insert(key.clone(), value.clone());
+                    if value.is_null() {
+                        request_obj.remove(key);
+                    } else {
+                        request_obj.insert(key.clone(), value.clone());
+                    }
                 }
             }
         }
@@ -917,7 +927,11 @@ impl OpenRouterProvider {
             && let Some(request_obj) = request.as_object_mut()
         {
             for (key, value) in extra {
-                request_obj.insert(key.clone(), value.clone());
+                if value.is_null() {
+                    request_obj.remove(key);
+                } else {
+                    request_obj.insert(key.clone(), value.clone());
+                }
             }
         }
 

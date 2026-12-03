@@ -1,7 +1,7 @@
 {
-  "total": 3872,
+  "total": 3873,
   "totals_by_pattern": {
-    "dot_ok": 1535,
+    "dot_ok": 1536,
     "let_underscore": 1404,
     "unwrap_or_default": 933
   },
@@ -1772,7 +1772,7 @@
       "unwrap_or_default": 6
     },
     "crates/jcode-provider-openrouter-runtime/src/lib.rs": {
-      "dot_ok": 22,
+      "dot_ok": 23,
       "let_underscore": 0,
       "unwrap_or_default": 9
     },

@@ -235,14 +235,24 @@ pub async fn run_live_openai_compatible_stream_smoke(
         "{}/chat/completions",
         resolved.api_base.trim_end_matches('/')
     );
-    let body = serde_json::json!({
+    let mut body = serde_json::json!({
         "model": model,
         "messages": [
             {"role": "user", "content": "Reply with exactly STREAM_TEST_OK and nothing else."}
         ],
         "stream": true,
-        "stream_options": {"include_usage": true}
     });
+    // Follow the same include-usage policy as live requests: curated profiles
+    // request the terminal usage chunk, custom gateways may reject the unknown
+    // stream_options field, and JCODE_OPENAI_INCLUDE_USAGE pins either way.
+    if jcode_base::provider_catalog::openai_compatible_stream_include_usage(
+        Some(&resolved.id),
+        false,
+        false,
+        false,
+    ) {
+        body["stream_options"] = serde_json::json!({"include_usage": true});
+    }
     let request = jcode_base::provider::shared_http_client()
         .post(&url)
         .json(&body);

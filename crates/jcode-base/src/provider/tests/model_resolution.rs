@@ -2002,8 +2002,8 @@ model_catalog = false
         "request should use named profile default model: {request}"
     );
     assert!(
-        request.contains(r#""stream_options":{"include_usage":true}"#),
-        "named compatible stream must request the terminal usage chunk: {request}"
+        !request.contains(r#""stream_options""#),
+        "custom gateways must not receive the unknown stream_options field by default: {request}"
     );
     assert!(
         !request.contains(r#""provider":"#),

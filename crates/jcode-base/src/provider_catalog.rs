@@ -7,6 +7,62 @@ pub use jcode_provider_metadata::*;
 use std::collections::{HashMap, HashSet};
 
 pub const OPENAI_COMPAT_LOCAL_ENABLED_ENV: &str = "JCODE_OPENAI_COMPAT_LOCAL_ENABLED";
+/// Override for whether streaming chat requests ask for the terminal usage
+/// chunk (`stream_options.include_usage`). Values: `true` or `false` force
+/// the setting for every endpoint; `auto` (default) follows the profile
+/// classification below.
+pub const OPENAI_COMPAT_INCLUDE_USAGE_ENV: &str = "JCODE_OPENAI_INCLUDE_USAGE";
+
+/// Decide whether an OpenAI-compatible streaming request should include
+/// `"stream_options": {"include_usage": true}`.
+///
+/// Custom gateways do not always accept the unknown `stream_options` field:
+/// several return 4xx on it instead of ignoring it, so the default policy
+/// ("auto") only sends it for curated profiles and known backends. Curated
+/// profiles are the `openai-compatible` profile list shipped with jcode
+/// (DeepSeek, Kimi, Zai, Moonshot, Mistral, Groq, ...), minus the generic
+/// `openai-compatible` entry that hosts user-supplied base URLs. Azure and
+/// the built-in subscription route are known to support usage chunks and
+/// always opt in. `JCODE_OPENAI_INCLUDE_USAGE` (true/false/auto) overrides
+/// everything, so deployments that want (or forbid) usage chunks on custom
+/// bases can pin either direction.
+pub fn openai_compatible_stream_include_usage(
+    profile_id: Option<&str>,
+    supports_provider_features: bool,
+    builtin_azure: bool,
+    subscription_runtime: bool,
+) -> bool {
+    if let Ok(raw) = std::env::var(OPENAI_COMPAT_INCLUDE_USAGE_ENV) {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => return true,
+            "0" | "false" | "no" | "off" => return false,
+            "auto" => {}
+            other => crate::logging::warn(&format!(
+                "Ignoring invalid {OPENAI_COMPAT_INCLUDE_USAGE_ENV} '{other}'; expected true|false|auto"
+            )),
+        }
+    }
+    if supports_provider_features {
+        // OpenRouter aggregator and provider-routing/fallback profiles deliver
+        // usage through their own convention and never take OpenAI stream_options.
+        return false;
+    }
+    if builtin_azure || subscription_runtime {
+        return true;
+    }
+    match profile_id {
+        None => false,
+        Some(id) => {
+            let normalized = id.trim().to_ascii_lowercase();
+            // The generic entry hosts user-supplied base URLs, which may reject
+            // the unknown stream_options field — treat it as custom.
+            normalized != OPENAI_COMPAT_PROFILE.id
+                && openai_compatible_profiles()
+                    .iter()
+                    .any(|profile| profile.id == normalized)
+        }
+    }
+}
 pub const MINIMAX_CHINA_API_BASE: &str = "https://api.minimaxi.com/v1";
 pub const MINIMAX_CHINA_SETUP_URL: &str = "https://platform.minimaxi.com/docs/llms.txt";
 
