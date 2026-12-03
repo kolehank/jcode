@@ -1,0 +1,17 @@
+{
+  "version": "1.0.8",
+  "date": "2026-12-03",
+  "title": "Custom OpenAI-compatible gateway compatibility",
+  "highlights": [
+    "stream_options.include_usage is no longer sent to every OpenAI-compatible endpoint by default: custom base URLs that reject the unknown field no longer error on it, while curated profiles (DeepSeek, Kimi, Zai, Moonshot, Mistral, Groq, Azure, ...) keep requesting the terminal usage chunk exactly as before",
+    "A JCODE_OPENAI_INCLUDE_USAGE=true|false|auto switch pins the behavior for any endpoint, and extra_body can now remove generated request fields with a null value"
+  ],
+  "improvements": [
+    "provider-doctor live stream smokes follow the same include-usage policy instead of hardcoding it",
+    "extra_body \"stream_options\": null removes the field entirely; value overrides still win"
+  ],
+  "fixes": [
+    "Custom OpenAI-compatible gateways that 4xx on stream_options no longer fail streaming requests",
+    "Accurate token usage stays available on custom endpoints by opting in with JCODE_OPENAI_INCLUDE_USAGE=true"
+  ]
+}

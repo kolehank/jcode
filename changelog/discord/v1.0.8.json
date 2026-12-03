@@ -1,0 +1,3 @@
+[
+  "# jcode v1.0.8\n\n**Custom gateway compatibility.** `stream_options.include_usage` is now only sent where it is known to work — curated OpenAI-compatible profiles (DeepSeek, Kimi, Zai, Moonshot, Mistral, Groq, Azure, ...) keep it, custom base URLs omit it by default so gateways that reject the unknown field stop erroring. Pin any endpoint with `JCODE_OPENAI_INCLUDE_USAGE=true|false|auto`, and `extra_body` can now delete generated fields with a null value.\n\nDownload: <https://github.com/kolehank/jcode/releases/tag/v1.0.8>"
+]
