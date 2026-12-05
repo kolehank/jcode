@@ -253,3 +253,41 @@ async fn test_guard_between_80_and_95_starts_background_only() {
         "compacted_count should stay 0 (no hard compact)"
     );
 }
+
+#[tokio::test]
+async fn context_cap_is_soft_and_hard_compact_waits_for_model_window() {
+    let mut manager = CompactionManager::new().with_budget(10_000);
+    manager.set_context_cap_override(Some(1_000));
+    assert_eq!(manager.token_budget(), 1_000);
+    let mut messages = Vec::new();
+    for i in 0..20 {
+        messages.push(make_text_message(
+            Role::User,
+            &format!("message {} with padding {}", i, "x".repeat(50)),
+        ));
+        manager.notify_message_added();
+    }
+    let provider: Arc<dyn Provider> = Arc::new(MockSummaryProvider);
+
+    // 超过 1K 软上限但远低于 10K 模型窗口时，只启动后台压缩。
+    manager.update_observed_input_tokens(990);
+    let action = manager.ensure_context_fits(&messages, provider.clone());
+    assert!(
+        !matches!(action, CompactionAction::HardCompacted(_)),
+        "a soft cap must not trigger emergency compaction"
+    );
+    assert_eq!(
+        manager.compacted_count, 0,
+        "no history dropped below the model window"
+    );
+
+    // 接近真实模型窗口时同步硬压缩；新 manager 避免等待上面的后台任务。
+    let mut manager = CompactionManager::new().with_budget(10_000);
+    manager.set_context_cap_override(Some(1_000));
+    for _ in &messages {
+        manager.notify_message_added();
+    }
+    manager.update_observed_input_tokens(9_700);
+    let action = manager.ensure_context_fits(&messages, provider);
+    assert!(matches!(action, CompactionAction::HardCompacted(_)));
+}

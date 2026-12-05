@@ -26,6 +26,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::task::JoinHandle;
 
+#[path = "compaction_context_usage.rs"]
+mod compaction_context_usage;
+
 pub use jcode_compaction_core::{
     CHARS_PER_TOKEN, COMPACTION_THRESHOLD, CRITICAL_THRESHOLD, CompactionAction, CompactionEvent,
     CompactionStats, DEFAULT_TOKEN_BUDGET, EMBED_MAX_CHARS_PER_MSG, EMBEDDING_HISTORY_WINDOW,
@@ -886,16 +889,6 @@ impl CompactionManager {
         estimate.max(observed)
     }
 
-    /// Get current context usage as percentage (using caller's messages)
-    pub fn context_usage_with(&self, all_messages: &[Message]) -> f32 {
-        self.effective_token_count_with(all_messages) as f32 / self.token_budget as f32
-    }
-
-    /// Get current context usage (without messages, uses observed tokens only)
-    pub fn context_usage(&self) -> f32 {
-        self.effective_token_count() as f32 / self.token_budget as f32
-    }
-
     /// Check if we should start compaction
     pub fn should_compact_with(&self, all_messages: &[Message]) -> bool {
         use crate::config::CompactionMode;
@@ -1008,7 +1001,10 @@ impl CompactionManager {
         // would only get aborted by the hard compact (its summary is computed
         // against the pre-hard-compact offsets), so skip the wasted work and the
         // risk of a stale `pending_cutoff` being applied later.
-        let usage = self.context_usage_with(all_messages);
+        // `max_context_tokens` 是软上限：超过后仅在下面启动后台压缩。
+        // 只有接近模型真实窗口才同步硬压缩，避免 1M 模型配置 200K 上限时，
+        // 在异步摘要生成期间提前丢弃历史。
+        let usage = self.hard_context_usage_with(all_messages);
         if usage >= CRITICAL_THRESHOLD {
             if self.pending_task.is_some() {
                 crate::logging::warn(&format!(
@@ -1017,7 +1013,7 @@ impl CompactionManager {
                     HARD_THRESHOLD_PENDING_WAIT_MS,
                 ));
                 let waited = self.wait_for_pending_compaction_at_hard_threshold(all_messages);
-                let post_wait_usage = self.context_usage_with(all_messages);
+                let post_wait_usage = self.hard_context_usage_with(all_messages);
                 crate::logging::info(&format!(
                     "[compaction] Hard-threshold wait complete: waited_ms={}, applied={}, timed_out={}, usage_now={:.1}%",
                     waited.waited_ms,
