@@ -497,6 +497,7 @@ fn spawn_replacement_process(
 /// Returns an error only if the operation fails. On success (Unix exec),
 /// this function never returns.
 pub fn replace_process(cmd: &mut std::process::Command) -> std::io::Error {
+    apply_env_overlay_preserving_explicit(cmd);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -514,6 +515,20 @@ pub fn replace_process(cmd: &mut std::process::Command) -> std::io::Error {
             Ok(_child) => std::process::exit(0),
             Err(e) => e,
         }
+    }
+}
+
+/// fork 的 `set_var` 直接写进程环境；replacement process 必须继承这些值，
+/// 否则 reload 前设置的 `JCODE_RESUMING=1` 会丢失并导致找不到 session。
+/// 调用方在 `cmd` 上显式设置或删除的变量优先。
+fn apply_env_overlay_preserving_explicit(cmd: &mut std::process::Command) {
+    let explicit: std::collections::HashSet<std::ffi::OsString> =
+        cmd.get_envs().map(|(k, _)| k.to_os_string()).collect();
+    for (key, value) in std::env::vars_os() {
+        if explicit.contains(&key) {
+            continue;
+        }
+        cmd.env(key, value);
     }
 }
 
