@@ -1072,7 +1072,7 @@ impl Stream for OpenAIResponsesStream {
                     self.buffer.push_str(&text);
                 }
                 Poll::Ready(Some(Err(e))) => {
-                    return Poll::Ready(Some(Err(anyhow::anyhow!("Stream error: {}", e))));
+                    return Poll::Ready(Some(Err(anyhow::Error::new(e).context("Stream error"))));
                 }
                 Poll::Ready(None) => {
                     return Poll::Ready(None);

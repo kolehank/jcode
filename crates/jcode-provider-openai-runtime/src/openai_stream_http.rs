@@ -339,7 +339,7 @@ pub(crate) async fn stream_response(
             Err(e) => {
                 let mut fields = vec![
                     ("model", request_model.clone()),
-                    ("error", e.to_string()),
+                    ("error", format!("{e:#}")),
                     (
                         "elapsed_ms",
                         stream_started_at.elapsed().as_millis().to_string(),
@@ -352,10 +352,9 @@ pub(crate) async fn stream_response(
                     "https_stream_error",
                     fields,
                 );
-                return Err(OpenAIStreamFailure::Other(anyhow::anyhow!(
-                    "Stream error: {}",
-                    e
-                )));
+                // The SSE parser already attaches "Stream error". Keep its typed
+                // cause for transport classification and retries.
+                return Err(OpenAIStreamFailure::Other(e));
             }
         }
     }
