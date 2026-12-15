@@ -178,18 +178,8 @@ impl OpenAITransportMode {
     }
 }
 
-#[derive(Debug)]
-enum OpenAIStreamFailure {
-    OpaqueWsRejection,
-    FallbackToHttps(anyhow::Error),
-    Other(anyhow::Error),
-}
-
-impl From<anyhow::Error> for OpenAIStreamFailure {
-    fn from(err: anyhow::Error) -> Self {
-        Self::Other(err)
-    }
-}
+mod stream_failure;
+use stream_failure::OpenAIStreamFailure;
 
 #[expect(
     clippy::upper_case_acronyms,
