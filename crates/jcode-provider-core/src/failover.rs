@@ -29,7 +29,12 @@ impl ProviderFailoverPrompt {
 pub fn parse_failover_prompt_message(message: &str) -> Option<ProviderFailoverPrompt> {
     let line = message.lines().next()?.trim();
     let json = line.strip_prefix(PROVIDER_FAILOVER_PROMPT_PREFIX)?;
-    serde_json::from_str(json).ok()
+    let prompt: ProviderFailoverPrompt = serde_json::from_str(json).ok()?;
+    // Check both the entire error chain and the decoded JSON reason. A
+    // provider-switch offer would resend the original input.
+    (crate::recovery::turn_stop(message).is_none()
+        && crate::recovery::turn_stop(&prompt.reason).is_none())
+    .then_some(prompt)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +78,13 @@ fn contains_independent_status_code(haystack: &str, code: &str) -> bool {
 /// HTTP 429, rate limits, billing errors and generic quota errors are ambiguous.
 pub fn is_definitive_usage_exhaustion(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
+    if crate::recovery::turn_stop_lowercase(&lower).is_some() {
+        return false;
+    }
+    definitive_usage_exhaustion(&lower)
+}
+
+fn definitive_usage_exhaustion(lower: &str) -> bool {
     [
         "usage_limit_reached",
         "usage limit reached",
@@ -96,6 +108,9 @@ pub fn is_definitive_usage_exhaustion(message: &str) -> bool {
 
 pub fn classify_failover_error_message(message: &str) -> FailoverDecision {
     let lower = message.to_ascii_lowercase();
+    if crate::recovery::turn_stop_lowercase(&lower).is_some() {
+        return FailoverDecision::None;
+    }
 
     let request_size_or_context = [
         "context length",
@@ -118,7 +133,7 @@ pub fn classify_failover_error_message(message: &str) -> FailoverDecision {
         return FailoverDecision::RetryNextProvider;
     }
 
-    let rate_or_quota = is_definitive_usage_exhaustion(message)
+    let rate_or_quota = definitive_usage_exhaustion(&lower)
         || [
             "rate limit",
             "rate-limited",

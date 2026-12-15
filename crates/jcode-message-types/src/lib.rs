@@ -1,8 +1,8 @@
 pub mod content_capacity;
 pub mod provider_native;
+pub mod recovery;
 mod shared_content;
 pub use shared_content::{SharedContent, WeakSharedContent};
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ToolCall {
     #[serde(default)]

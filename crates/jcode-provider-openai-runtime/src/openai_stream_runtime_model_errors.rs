@@ -1,6 +1,9 @@
 use super::*;
 
 pub(super) fn should_refresh_token(status: StatusCode, body: &str) -> bool {
+    if jcode_provider_core::recovery::turn_stop(body).is_some() {
+        return false;
+    }
     if status == StatusCode::UNAUTHORIZED {
         return true;
     }
@@ -48,8 +51,13 @@ pub(super) fn classify_unavailable_model_error(status: StatusCode, body: &str) -
 
     // A transient access check ("unable to verify model access right now,
     // please retry") is not a denial. Recording it would make the next turn
-    // silently swap the user's selected model for a fallback.
-    if !mentions_model || !unavailable || is_transient_model_access_message(&lower) {
+    // silently swap the user's selected model for a fallback. A terminal cause
+    // must win over incidental model-status text in the same message.
+    if !mentions_model
+        || !unavailable
+        || is_transient_model_access_message(&lower)
+        || jcode_provider_core::recovery::turn_stop_lowercase(&lower).is_some()
+    {
         return None;
     }
 
@@ -81,6 +89,9 @@ pub(crate) fn is_transient_model_access_message(lower: &str) -> bool {
 
 /// Check if an error is transient and should be retried
 pub(in super::super) fn is_retryable_error(error_str: &str) -> bool {
+    if jcode_provider_core::recovery::turn_stop(error_str).is_some() {
+        return false;
+    }
     // Shared transport-layer classifier used by every other provider. This
     // covers transient TLS/network faults (connection reset/closed/refused/
     // aborted, broken pipe, timeouts, unexpected EOF, error decoding/reading,
