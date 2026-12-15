@@ -175,6 +175,20 @@ fn azure_clean_eof_retries_with_rollback_before_replayed_output() {
 }
 
 #[test]
+fn azure_nested_stop_overrides_typed_transient_and_retry_hint() {
+    let body = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"type\":\"server_error\",\"message\":\"connection reset\",\"details\":[{\"cause\":\"tool outcome unknown: missing receipt\"}],\"retry_after\":1}}}\n\n";
+    let server = Server::new(vec![body.into(), COMPLETE.into()]);
+    let events = run_azure(server.base.clone());
+    assert_eq!(server.finish().len(), 1);
+    let error = events.last().unwrap().as_ref().unwrap_err();
+    assert_eq!(
+        jcode_provider_core::recovery::turn_stop(&error.to_string()),
+        Some(jcode_provider_core::recovery::TurnStop::Unknown)
+    );
+    assert!(jcode_provider_core::retry_after::retry_after_from_error(error).is_none());
+}
+
+#[test]
 fn azure_permanent_structured_failure_is_not_retried_and_keeps_hint() {
     let body = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"content_policy_violation\",\"message\":\"Rejected even though text says timeout\",\"retry_after\":7}}}\n\n";
     let server = Server::new(vec![body.into(), COMPLETE.into()]);
