@@ -1,7 +1,7 @@
 {
-  "total": 3873,
+  "total": 3874,
   "totals_by_pattern": {
-    "dot_ok": 1536,
+    "dot_ok": 1537,
     "let_underscore": 1404,
     "unwrap_or_default": 933
   },
@@ -1622,6 +1622,11 @@
       "unwrap_or_default": 0
     },
     "crates/jcode-provider-core/src/failover.rs": {
+      "dot_ok": 1,
+      "let_underscore": 0,
+      "unwrap_or_default": 0
+    },
+    "crates/jcode-provider-core/src/fallback_pick.rs": {
       "dot_ok": 1,
       "let_underscore": 0,
       "unwrap_or_default": 0
