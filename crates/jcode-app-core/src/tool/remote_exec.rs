@@ -44,6 +44,28 @@ const ROUTED: &[&str] = &["bash", "read", "write", "edit", "apply_patch", "agent
 /// the worker's own background manager, where the runtime cannot follow.
 const BACKGROUND_COMMAND_TIMEOUT_MS: u64 = 600_000;
 
+/// 已派发操作缺少权威结果，调用方不得把它当作普通工具失败自动重试。
+#[derive(Debug)]
+pub(crate) struct UnknownToolOutcome(String);
+
+impl UnknownToolOutcome {
+    pub(crate) fn new(reason: impl Into<String>) -> Self {
+        Self(reason.into())
+    }
+}
+
+impl std::fmt::Display for UnknownToolOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "tool outcome unknown: {} Verify the workspace before repeating the tool.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnknownToolOutcome {}
+
 /// Set in the worker process so it executes locally instead of re-routing.
 static WORKER_MODE: AtomicBool = AtomicBool::new(false);
 
