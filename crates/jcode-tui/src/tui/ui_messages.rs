@@ -3,7 +3,9 @@ mod gmail_drafts;
 use gmail_drafts::*;
 #[path = "ui_messages_tool_rendering.rs"]
 mod tool_rendering;
+#[cfg(test)]
 pub(crate) use tool_rendering::render_tool_message;
+pub(super) use tool_rendering::render_tool_message_with_status;
 
 #[path = "ui_messages/todo_completion.rs"]
 pub(crate) mod todo_completion;
