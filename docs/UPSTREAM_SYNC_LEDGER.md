@@ -17,12 +17,12 @@
 | `deferred` | 评估过但暂缓，留档以便跟踪 |
 | `referenced` | 仅出现在 commit message 引用中，未同步 |
 
-## 统计（94 条上游提交引用）
+## 统计（99 条上游提交引用）
 
 | 状态 | 数量 |
 |---|---|
-| `picked` | 79 |
-| `adapted` | 8 |
+| `picked` | 82 |
+| `adapted` | 10 |
 | `reverted` | 2 |
 | `deferred` | 4 |
 | `referenced` | 1 |
@@ -235,9 +235,19 @@
 | `d78c9efc3` | 2026-12-16 | Paint attached history before remote deep idle and wake on dirty frame deadlines | picked |  |
 | `dec006abc` | 2026-12-16 | Share raw tool failure status across row rendering and copy targeting | picked |  |
 
-## 生成时快照
+### `5b758b3f2` — sync: model picker placeholder guard, provider setup defaults and tool guidance（2026-12-18，5 条）
 
-- 台账生成时间：2026-12-17
-- fork `master`（同步基线）：`8e32308c2`
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `d336d269a` | 2026-12-17 | Guard gateway and catalog routes against model picker loading text | adapted | 只取 provider-core `models.rs`/`lib.rs` 与 `route_builders` 委托；丢弃新增的 `serverless_client`/`serverless_runtime` 两个 `exact_route.rs` |
+| `371f994cb` | 2026-12-17 | fix(tui): render loading status outside selectable model rows | picked |  |
+| `9af1892f7` | 2026-12-17 | Validate newly added provider profiles with their configured model and auth-test defaults | adapted | 去掉测试里本地缺失的 `on_cli_parser_stack` 包裹，保留 provider_setup 行为 |
+| `36df51ffb` | 2026-12-17 | Prefer AgentGrep for repository searches and filter large results in Code Mode | picked |  |
+| `78c18a2a7` | 2026-12-17 | test(tui): isolate live batch layout checks from release headlines | picked |  |
+
+## 快照
+
+- 台账更新：2026-12-18（新增批次 `5b758b3f2`）
+- fork 最新同步批次：`5b758b3f2`
 - 上游 `upstream/master`：`517fc6656`
-- 此时 `master..upstream/master` = 1414（其中 87 条是上表 `picked`/`adapted` 的上游提交，其余为未同步的功能链）
+- `master..upstream/master` = 1414（其中 92 条是上表 `picked`/`adapted` 的上游提交，其余为未同步的功能链）
