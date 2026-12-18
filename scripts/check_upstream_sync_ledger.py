@@ -95,16 +95,28 @@ def main() -> int:
                 errors.append(f"ledger SHA is not in upstream/master ancestry: {sha}")
 
         base = git("merge-base", "master", "upstream/master").strip()
-        messages = git("log", f"{base}..master", "--format=%B")
+        # Only `sync:` batch commits must record their upstream picks. Other
+        # commits (docs, fixes, release prep) may legitimately mention an
+        # upstream SHA without carrying its content, e.g. a fetch HEAD pointer.
+        log = git("log", f"{base}..master", "--format=%H%x1f%s%x1f%B%x1e")
         referenced = set()
-        for token in re.findall(r"\b([0-9a-f]{9})\b", messages):
-            if token in seen:
+        for record in log.split("\x1e"):
+            record = record.strip()
+            if not record:
                 continue
-            full = git("rev-parse", "--verify", "--quiet", token + "^{commit}", check=False).strip()
-            if full and full in upstream_commits:
-                referenced.add(token)
-        for token in sorted(referenced):
-            errors.append(f"upstream commit referenced in a commit message but missing from ledger: {token}")
+            sha, subject, body = (record.split("\x1f") + ["", ""])[:3]
+            if not subject.strip().lower().startswith("sync:"):
+                continue
+            for token in re.findall(r"\b([0-9a-f]{9})\b", body):
+                if token in seen:
+                    continue
+                full = git("rev-parse", "--verify", "--quiet", token + "^{commit}", check=False).strip()
+                if full and full in upstream_commits:
+                    referenced.add((sha[:9], token))
+        for commit, token in sorted(referenced):
+            errors.append(
+                f"upstream commit in sync batch {commit} missing from ledger: {token}"
+            )
     else:
         print("note: upstream/master ref absent; skipping ancestry checks")
 

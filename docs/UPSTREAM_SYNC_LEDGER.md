@@ -4,7 +4,8 @@
 `behind N`：`behind` 是按提交祖先关系算的，而本 fork 的所有同步都是 cherry-pick
 （生成新 SHA）或手工搬运，因此这些已纳入的上游提交在提交图上依然计入 `behind`。
 
-维护规则：每批同步完成后在本文件追加对应小节（按我方批次提交分组）。
+维护规则：每批同步完成后在本文件追加对应小节（按我方批次提交分组），然后运行
+`python3 scripts/check_upstream_sync_ledger.py` 校验（重复项、失效 SHA、`sync:` 批次漏记）。
 
 状态说明：
 
