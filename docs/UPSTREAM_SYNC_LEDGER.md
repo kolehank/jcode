@@ -237,6 +237,6 @@
 ## 生成时快照
 
 - 台账生成时间：2026-12-17
-- fork `master`：`8e32308c2`
-- 上游 `upstream/master`：`71da6c7cb`
-- 此时 GitHub 显示的 `behind`：1414（其中 87 条是上表 `picked`/`adapted` 的上游提交，其余为未同步的功能链）
+- fork `master`（同步基线）：`8e32308c2`
+- 上游 `upstream/master`：`517fc6656`
+- 此时 `master..upstream/master` = 1414（其中 87 条是上表 `picked`/`adapted` 的上游提交，其余为未同步的功能链）
