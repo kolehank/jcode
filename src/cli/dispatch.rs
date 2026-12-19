@@ -100,7 +100,6 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
     {
         crate::config::invalidate_config_cache();
     }
-
     match args.command {
         Some(Command::Mcp { action }) => super::mcp::run(action).await?,
         Some(Command::Serve {
@@ -110,6 +109,7 @@ pub(crate) async fn run_main(mut args: Args) -> Result<()> {
             server_name,
         }) => {
             let serve_start = Instant::now();
+            crate::session::enable_daemon_snapshot_sharing();
             crate::env::set_var("JCODE_NON_INTERACTIVE", "1");
             if temporary_server {
                 server::configure_temporary_server(owner_pid, temp_idle_timeout_secs);

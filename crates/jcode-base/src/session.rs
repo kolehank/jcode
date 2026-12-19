@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 pub use streaming::StreamingGuard;
 pub use window_closures::{clear_window_closed, recent_window_closures, record_window_closed};
-
 mod agent_models;
 mod crash;
 pub use agent_models::AgentModelOverrides;
@@ -25,6 +24,7 @@ mod maintenance;
 mod memory_profile;
 mod model;
 mod parallel_messages;
+pub use parallel_messages::enable_daemon_snapshot_sharing;
 mod persistence;
 pub mod prewarm;
 mod reload_handoff;
