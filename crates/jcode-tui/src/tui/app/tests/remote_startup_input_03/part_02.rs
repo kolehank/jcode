@@ -338,3 +338,25 @@ fn test_handle_server_event_updates_connection_type() {
 
     assert_eq!(app.connection_type.as_deref(), Some("websocket"));
 }
+
+#[test]
+fn simultaneous_hosted_reload_only_consumes_one_copy_of_a_draft() {
+    let mut app = create_test_app();
+    let session_id = format!("test-simultaneous-reload-{}", std::process::id());
+    app.input = "held".to_string();
+    app.cursor_pos = 4;
+    app.save_input_for_reload(&session_id);
+    let gate = std::sync::Barrier::new(2);
+    let take = || {
+        gate.wait();
+        App::restore_input_for_reload(&session_id)
+            .map(|restored| usize::from(restored.input == "held"))
+            .unwrap_or(0)
+    };
+    let taken = std::thread::scope(|scope| {
+        let other = scope.spawn(take);
+        take() + other.join().unwrap()
+    });
+    assert_eq!(taken, 1);
+    assert!(App::restore_input_for_reload(&session_id).is_none());
+}
