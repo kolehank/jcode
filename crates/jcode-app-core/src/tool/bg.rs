@@ -450,6 +450,32 @@ fn task_wait_reason(task: &background::TaskStatusFile) -> String {
     format!("Waiting for {}", task_label(task))
 }
 
+async fn wait_snapshot(
+    manager: &background::BackgroundTaskManager,
+    task_ids: &[String],
+) -> Result<Vec<background::TaskStatusFile>> {
+    let mut tasks = Vec::new();
+    let mut missing = None;
+    for task_id in task_ids {
+        if let Some(task) = manager.status(task_id).await {
+            if task.outcome_unknown() {
+                return Err(anyhow::anyhow!(
+                    "tool outcome unknown: Task {} has no receipt. Check the workspace and logs before taking further action. Do not rerun this task.",
+                    task.task_id
+                ));
+            }
+            tasks.push(task);
+        } else {
+            // A later unknown outcome must take precedence over a missing file.
+            missing.get_or_insert(task_id);
+        }
+    }
+    if let Some(id) = missing {
+        anyhow::bail!("Task not found: {id}");
+    }
+    Ok(tasks)
+}
+
 async fn wait_many_polling(
     manager: &background::BackgroundTaskManager,
     session_id: &str,
@@ -468,12 +494,7 @@ async fn wait_many_polling(
     }
 
     loop {
-        let mut tasks = Vec::new();
-        for task_id in task_ids {
-            if let Some(task) = manager.status(task_id).await {
-                tasks.push(task);
-            }
-        }
+        let tasks = wait_snapshot(manager, task_ids).await?;
 
         if mode == "first_failure"
             && tasks
@@ -482,10 +503,10 @@ async fn wait_many_polling(
         {
             return Ok(("first_failure".to_string(), tasks));
         }
-        if mode == "all" && tasks.iter().all(|task| is_terminal(&task.status)) {
+        if mode != "any" && tasks.iter().all(|task| is_terminal(&task.status)) {
             return Ok(("all_finished".to_string(), tasks));
         }
-        if mode != "all" && tasks.iter().any(|task| is_terminal(&task.status)) {
+        if mode == "any" && tasks.iter().any(|task| is_terminal(&task.status)) {
             return Ok(("any_finished".to_string(), tasks));
         }
         if return_on_progress {
@@ -983,6 +1004,10 @@ impl Tool for BgTool {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "bg_wait_tests.rs"]
+mod wait_tests;
 
 #[cfg(test)]
 mod tests {

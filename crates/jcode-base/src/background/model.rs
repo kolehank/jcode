@@ -97,6 +97,15 @@ pub struct TaskStatusFile {
     pub stall_wake_seconds: Option<u64>,
 }
 
+impl TaskStatusFile {
+    /// A dispatched action has no authoritative result; its receipt was lost.
+    pub fn outcome_unknown(&self) -> bool {
+        self.error
+            .as_deref()
+            .is_some_and(|error| error.contains("tool outcome unknown:"))
+    }
+}
+
 fn default_true() -> bool {
     true
 }
