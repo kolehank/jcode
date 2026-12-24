@@ -268,6 +268,42 @@ pub struct TaskResult {
 }
 
 impl TaskResult {
+    /// `Ok` means the tool returned, not necessarily that the process exited
+    /// successfully. Never infer an exit or a handoff from command output.
+    pub(super) fn adopted(tool: &str, output: &jcode_tool_types::ToolOutput) -> Self {
+        if tool != "bash" {
+            return Self::completed(Some(0));
+        }
+        let metadata = output.metadata.as_ref();
+        if metadata.is_some_and(|m| m["background"] == true || m["timeout_promoted"] == true) {
+            return Self::failed(
+                None,
+                "tool outcome unknown: Bash handed off the command without a final receipt. Check the original task before continuing.",
+            );
+        }
+        if metadata.is_some_and(|m| m["timed_out"] == true) {
+            return Self::failed(
+                None,
+                "Bash reached its execution time limit. Check for partial effects before continuing.",
+            );
+        }
+        let Some(status) = metadata.and_then(|m| m.get("exit_code")) else {
+            // Legacy workers supplied no numeric exit. Do not invent one.
+            return Self::completed(None);
+        };
+        match status.as_i64().map(i32::try_from) {
+            Some(Ok(0)) => Self::completed(Some(0)),
+            Some(Ok(code)) => Self::failed(Some(code), format!("Command exited with code {code}")),
+            None if status.is_null() => {
+                Self::failed(None, "Command terminated without an exit code")
+            }
+            None | Some(Err(_)) => Self::failed(
+                None,
+                "tool outcome unknown: Invalid Bash completion receipt.",
+            ),
+        }
+    }
+
     pub fn completed(exit_code: Option<i32>) -> Self {
         Self {
             exit_code,

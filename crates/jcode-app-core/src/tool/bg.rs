@@ -31,6 +31,10 @@ const DEFAULT_TAIL_LINES: usize = 80;
 const DEFAULT_WAIT_PREVIEW_LINES: usize = 40;
 const MAX_OUTPUT_BYTES: usize = 50_000;
 
+#[path = "bg_status.rs"]
+mod bg_status;
+use bg_status::*;
+
 pub struct BgTool;
 
 impl BgTool {
@@ -155,164 +159,6 @@ fn resolve_action(params: &BgInput) -> Result<String> {
     Err(anyhow::anyhow!(
         "Missing required bg action. Use one of: list, status, output, tail, cancel, cleanup, delivery, wait. For example: bg action=\"wait\"."
     ))
-}
-
-fn status_label(status: &BackgroundTaskStatus) -> &'static str {
-    match status {
-        BackgroundTaskStatus::Running => "running",
-        BackgroundTaskStatus::Completed => "completed",
-        BackgroundTaskStatus::Superseded => "superseded",
-        BackgroundTaskStatus::Failed => "failed",
-    }
-}
-
-fn is_terminal(status: &BackgroundTaskStatus) -> bool {
-    !matches!(status, BackgroundTaskStatus::Running)
-}
-
-fn is_success(status: &BackgroundTaskStatus, exit_code: Option<i32>) -> Option<bool> {
-    match status {
-        BackgroundTaskStatus::Running => None,
-        BackgroundTaskStatus::Completed => Some(exit_code.unwrap_or(0) == 0),
-        BackgroundTaskStatus::Superseded => Some(true),
-        BackgroundTaskStatus::Failed => Some(false),
-    }
-}
-
-fn parse_status_filter(value: Option<&Value>) -> HashSet<&'static str> {
-    let mut set = HashSet::new();
-    let Some(value) = value else {
-        return set;
-    };
-
-    let mut add = |raw: &str| match raw.to_ascii_lowercase().as_str() {
-        "running" => {
-            set.insert("running");
-        }
-        "completed" | "success" | "succeeded" => {
-            set.insert("completed");
-        }
-        "failed" | "failure" | "error" => {
-            set.insert("failed");
-        }
-        "superseded" => {
-            set.insert("superseded");
-        }
-        "terminal" | "finished" | "done" => {
-            set.insert("completed");
-            set.insert("failed");
-            set.insert("superseded");
-        }
-        "all" | "any" => {}
-        _ => {}
-    };
-
-    match value {
-        Value::String(s) => add(s),
-        Value::Array(items) => {
-            for item in items {
-                if let Some(s) = item.as_str() {
-                    add(s);
-                }
-            }
-        }
-        _ => {}
-    }
-
-    set
-}
-
-fn task_matches_filter(task: &background::TaskStatusFile, filter: &HashSet<&str>) -> bool {
-    filter.is_empty() || filter.contains(status_label(&task.status))
-}
-
-fn task_metadata(
-    manager: &background::BackgroundTaskManager,
-    task: &background::TaskStatusFile,
-) -> Value {
-    json!({
-        "task_id": task.task_id,
-        "display_name": task.display_name,
-        "tool_name": task.tool_name,
-        "status": status_label(&task.status),
-        "is_terminal": is_terminal(&task.status),
-        "is_success": is_success(&task.status, task.exit_code),
-        "exit_code": task.exit_code,
-        "error": task.error,
-        "session_id": task.session_id,
-        "started_at": task.started_at,
-        "completed_at": task.completed_at,
-        "duration_secs": task.duration_secs,
-        "notify": task.notify,
-        "wake": task.wake,
-        "pid": task.pid,
-        "detached": task.detached,
-        "progress": task.progress,
-        "event_history": task.event_history,
-        "output_file": manager.output_path_for(&task.task_id).to_string_lossy(),
-        "status_file": manager.status_path_for(&task.task_id).to_string_lossy(),
-    })
-}
-
-fn format_task_details(task: &background::TaskStatusFile) -> String {
-    let mut output = format!(
-        "Task: {}\n\
-         Name: {}\n\
-         Tool: {}\n\
-         Status: {}\n\
-         Session: {}\n\
-         Started: {}\n",
-        task.task_id,
-        crate::message::background_task_display_label(
-            &task.tool_name,
-            task.display_name.as_deref()
-        ),
-        task.tool_name,
-        status_label(&task.status),
-        task.session_id,
-        task.started_at,
-    );
-
-    if let Some(completed) = task.completed_at.as_ref() {
-        output.push_str(&format!("Completed: {}\n", completed));
-    }
-    if let Some(duration) = task.duration_secs {
-        output.push_str(&format!("Duration: {:.2}s\n", duration));
-    }
-    if let Some(exit_code) = task.exit_code {
-        output.push_str(&format!("Exit code: {}\n", exit_code));
-    }
-    if let Some(progress) = task.progress.as_ref() {
-        output.push_str(&format!(
-            "Progress: {}\n",
-            crate::background::format_progress_display(progress, 18)
-        ));
-        output.push_str(&format!("Progress updated: {}\n", progress.updated_at));
-    }
-    output.push_str(&format!("Notify: {}\n", task.notify));
-    output.push_str(&format!("Wake: {}\n", task.wake));
-    if let Some(error) = task.error.as_ref() {
-        output.push_str(&format!("Error: {}\n", error));
-    }
-
-    if !task.event_history.is_empty() {
-        output.push_str("Recent events:\n");
-        let start = task.event_history.len().saturating_sub(5);
-        for event in &task.event_history[start..] {
-            let message = event
-                .message
-                .as_deref()
-                .filter(|message| !message.is_empty())
-                .map(|message| format!(" · {}", crate::util::truncate_str(message, 80)))
-                .unwrap_or_default();
-            output.push_str(&format!(
-                "- {:?} · {}{}\n",
-                event.kind, event.timestamp, message
-            ));
-        }
-    }
-
-    output
 }
 
 fn tail_lines(output: &str, lines: usize) -> String {
@@ -598,9 +444,18 @@ impl Tool for BgTool {
     }
 
     async fn execute(&self, input: Value, ctx: ToolContext) -> Result<ToolOutput> {
+        BgTool::execute_with_manager(background::global(), input, ctx).await
+    }
+}
+
+impl BgTool {
+    pub(super) async fn execute_with_manager(
+        manager: &background::BackgroundTaskManager,
+        input: Value,
+        ctx: ToolContext,
+    ) -> Result<ToolOutput> {
         let params: BgInput = serde_json::from_value(input)?;
         let action = resolve_action(&params)?;
-        let manager = background::global();
 
         match action.as_str() {
             "list" => {
@@ -637,13 +492,25 @@ impl Tool for BgTool {
                         task.task_id,
                         crate::util::truncate_str(&display_name, 28),
                         task.tool_name,
-                        status_label(&task.status),
+                        if task.outcome_unknown() {
+                            "unknown"
+                        } else if unreported_bash_exit(task) {
+                            "completed*"
+                        } else {
+                            status_label(&task.status)
+                        },
                         duration,
                         crate::util::truncate_str(&progress, 28),
                         &task.session_id[..8.min(task.session_id.len())]
                     ));
                 }
 
+                if tasks.iter().any(unreported_bash_exit) {
+                    output.push_str("\n* Bash exit code not reported. Check the output before assuming success.\n");
+                }
+                if tasks.iter().any(|task| task.outcome_unknown()) {
+                    output.push_str("\nUnknown: no receipt. Check the workspace and logs before taking further action. Do not rerun these tasks.\n");
+                }
                 Ok(ToolOutput::new(output).with_title("bg list").with_metadata(json!({
                     "tasks": tasks.iter().map(|task| task_metadata(manager, task)).collect::<Vec<_>>(),
                     "count": tasks.len(),
@@ -706,11 +573,8 @@ impl Tool for BgTool {
                 let rendered = if let Some(ref info) = status
                     && info.status != crate::bus::BackgroundTaskStatus::Running
                 {
-                    let mut header = format!(
-                        "[task {} · status: {}",
-                        task_id,
-                        format!("{:?}", info.status).to_lowercase()
-                    );
+                    let mut header =
+                        format!("[task {} · status: {}", task_id, display_status(info));
                     if let Some(code) = info.exit_code {
                         header.push_str(&format!(" · exit: {}", code));
                     }
@@ -797,7 +661,7 @@ impl Tool for BgTool {
                         Ok(ToolOutput::new(format!(
                             "Updated background task delivery for {}.\nStatus: {}\nNotify: {}\nWake: {}{}",
                             task_id,
-                            status_label(&task.status),
+                            display_status(&task),
                             task.notify,
                             task.wake,
                             stall_line
@@ -868,7 +732,7 @@ impl Tool for BgTool {
                                 &task.tool_name,
                                 task.display_name.as_deref()
                             ),
-                            status_label(&task.status)
+                            display_status(task)
                         ));
                     }
                     return Ok(ToolOutput::new(output).with_title("bg wait multiple").with_metadata(json!({
@@ -1008,6 +872,9 @@ impl Tool for BgTool {
 #[cfg(test)]
 #[path = "bg_wait_tests.rs"]
 mod wait_tests;
+#[cfg(test)]
+#[path = "bg_ownership_tests.rs"]
+mod ownership_tests;
 
 #[cfg(test)]
 mod tests {
