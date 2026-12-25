@@ -2,13 +2,10 @@ use super::response_recovery::MalformedToolCallInfo;
 use super::streaming::StreamUsageRecorder;
 use super::*;
 use crate::{terminal_eprintln as eprintln, terminal_print as print, terminal_println as println};
-
 #[path = "provider_prewarm.rs"]
 mod provider_prewarm;
-
 #[path = "turn_loop_policy.rs"]
 mod turn_loop_policy;
-
 impl Agent {
     /// Run turns until no more tool calls
     pub(super) async fn run_turn(&mut self, print_output: bool) -> Result<String> {
@@ -740,6 +737,7 @@ impl Agent {
                             tool_name.clone(),
                             ToolCall::normalize_input_to_object(input),
                             ctx,
+                            self.soft_interrupt_queue.clone(),
                         )
                         .await;
                         if tool_result.is_err() {
@@ -1219,6 +1217,7 @@ impl Agent {
                     tc.name.clone(),
                     tc.input.clone(),
                     ctx,
+                    self.soft_interrupt_queue.clone(),
                 )
                 .await;
                 crate::telemetry::record_tool_call();

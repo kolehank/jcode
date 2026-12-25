@@ -870,11 +870,11 @@ impl BgTool {
 }
 
 #[cfg(test)]
-#[path = "bg_wait_tests.rs"]
-mod wait_tests;
-#[cfg(test)]
 #[path = "bg_ownership_tests.rs"]
 mod ownership_tests;
+#[cfg(test)]
+#[path = "bg_wait_tests.rs"]
+mod wait_tests;
 
 #[cfg(test)]
 mod tests {

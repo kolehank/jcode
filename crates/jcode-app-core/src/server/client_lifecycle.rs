@@ -1930,9 +1930,7 @@ pub(super) async fn handle_client(
                 if let Some(snapshot) = try_available_models_snapshot(&agent).await {
                     last_available_models_snapshot = Some(snapshot);
                 }
-                super::background_tasks::publish_reload_pending_completions(
-                    client_session_id.clone(),
-                );
+                super::background_tasks::publish_reload_completions(client_session_id.clone());
             }
             Request::ResumeAllSessions { id } => {
                 super::client_actions::handle_resume_all_sessions(

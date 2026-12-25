@@ -1012,7 +1012,7 @@ mod tests {
 }
 
 /// Publish completions persisted before an exec reload once the session resumes.
-pub(super) fn publish_reload_pending_completions(session_id: String) {
+pub(super) fn publish_reload_completions(session_id: String) {
     tokio::spawn(async move {
         let pending = crate::background::global()
             .take_reload_pending_completions(&session_id)

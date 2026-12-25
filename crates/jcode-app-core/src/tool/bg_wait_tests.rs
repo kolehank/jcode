@@ -57,8 +57,7 @@ async fn multi_wait_rejects_disappearing_status_without_masking_unknown() -> Res
     write_status(&manager, sid, &ids[1], Failed, Some(lost))?;
     let error = wait_snapshot(&manager, &ids).await.unwrap_err();
     assert!(
-        error.to_string().contains("tool outcome unknown")
-            && error.to_string().contains(&ids[1]),
+        error.to_string().contains("tool outcome unknown") && error.to_string().contains(&ids[1]),
         "{error}"
     );
     Ok(())

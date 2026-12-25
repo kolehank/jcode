@@ -20,9 +20,9 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant as TokioInstant, MissedTickBehavior};
 
 mod model;
+mod reload;
 #[path = "background/stall_watchdog.rs"]
 mod stall_watchdog;
-mod reload;
 
 pub use model::{
     BackgroundCleanupResult, BackgroundTaskEventKind, BackgroundTaskEventRecord,
