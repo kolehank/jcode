@@ -217,8 +217,15 @@ async fn run_on_thread(
         }
     });
 
+    let settled = async {
+        // The outer error is a queued job that threw, the inner one the script's.
+        let result = script
+            .await
+            .unwrap_or_else(|e| Err(format_js_error(&e.to_string())));
+        result
+    };
     let result = tokio::select! {
-        result = script => result,
+        result = settled => result,
         _ = tokio::time::sleep(timeout) => Err(format!("timed out after {}s", timeout.as_secs())),
         _ = cancelled => Err("cancelled".to_string()),
     };
