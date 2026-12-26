@@ -98,6 +98,24 @@ pub struct TaskStatusFile {
 }
 
 impl TaskStatusFile {
+    /// Small excerpt for completion events; `bg output` still reads the file.
+    pub(super) fn completion_preview(&self, output: String) -> String {
+        let clipped = |text: String| {
+            if text.len() > 500 {
+                format!("{}...", crate::util::truncate_str(&text, 500))
+            } else {
+                text
+            }
+        };
+        if self.status == BackgroundTaskStatus::Failed
+            && let Some(error) = self.error.as_deref()
+            && (self.outcome_unknown() || output.trim().is_empty())
+        {
+            return clipped(error.to_string());
+        }
+        clipped(output)
+    }
+
     /// A dispatched action has no authoritative result; its receipt was lost.
     pub fn outcome_unknown(&self) -> bool {
         self.error

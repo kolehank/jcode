@@ -35,6 +35,26 @@ use model::{
     progress_event_record, progress_wait_reason, push_task_event, task_dir, terminal_event_record,
 };
 
+impl TaskStatusFile {
+    // Publish the same snapshot we persisted, including its delivery flags.
+    fn publish_completion(&self, output_file: PathBuf, output_preview: String) {
+        Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
+            task_id: self.task_id.clone(),
+            tool_name: self.tool_name.clone(),
+            display_name: self.display_name.clone(),
+            session_id: self.session_id.clone(),
+            status: self.status.clone(),
+            exit_code: self.exit_code,
+            output_preview,
+            output_file,
+            // Reconciled tasks may have no usable start time.
+            duration_secs: self.duration_secs.unwrap_or(0.0),
+            notify: self.notify,
+            wake: self.wake,
+        }));
+    }
+}
+
 /// Manages background task execution
 pub struct BackgroundTaskManager {
     tasks: Arc<RwLock<HashMap<String, RunningTask>>>,
@@ -201,29 +221,12 @@ impl BackgroundTaskManager {
         status.pid = Some(pid);
         push_task_event(
             &mut status,
-            terminal_event_record(final_status.clone(), exit_code, final_error.as_deref()),
+            terminal_event_record(final_status, exit_code, final_error.as_deref()),
         );
 
         self.write_status_file(status_path, &status).await;
 
-        let output_preview = if output.len() > 500 {
-            format!("{}...", crate::util::truncate_str(&output, 500))
-        } else {
-            output
-        };
-        Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-            task_id: status.task_id.clone(),
-            tool_name: status.tool_name.clone(),
-            display_name: status.display_name.clone(),
-            session_id: status.session_id.clone(),
-            status: final_status,
-            exit_code,
-            output_preview,
-            output_file: output_path,
-            duration_secs: duration_secs.unwrap_or_default(),
-            notify: status.notify,
-            wake: status.wake,
-        }));
+        status.publish_completion(output_path, status.completion_preview(output));
 
         status
     }
@@ -301,24 +304,7 @@ impl BackgroundTaskManager {
 
         let output_path = self.output_path_for(&status.task_id);
         let output = fs::read_to_string(&output_path).await.unwrap_or_default();
-        let output_preview = if output.len() > 500 {
-            format!("{}...", crate::util::truncate_str(&output, 500))
-        } else {
-            output
-        };
-        Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-            task_id: status.task_id.clone(),
-            tool_name: status.tool_name.clone(),
-            display_name: status.display_name.clone(),
-            session_id: status.session_id.clone(),
-            status: BackgroundTaskStatus::Failed,
-            exit_code: None,
-            output_preview,
-            output_file: output_path,
-            duration_secs: duration_secs.unwrap_or_default(),
-            notify: status.notify,
-            wake: status.wake,
-        }));
+        status.publish_completion(output_path, status.completion_preview(output));
 
         status
     }
@@ -540,9 +526,9 @@ impl BackgroundTaskManager {
             // Update status file
             let mut final_status = TaskStatusFile {
                 task_id: task_id_clone.clone(),
-                tool_name: tool_name_owned.clone(),
-                display_name: display_name_owned.clone(),
-                session_id: session_id_owned.clone(),
+                tool_name: tool_name_owned,
+                display_name: display_name_owned,
+                session_id: session_id_owned,
                 status: status.clone(),
                 exit_code,
                 error: error.clone(),
@@ -561,7 +547,7 @@ impl BackgroundTaskManager {
             };
             push_task_event(
                 &mut final_status,
-                terminal_event_record(status.clone(), exit_code, error.as_deref()),
+                terminal_event_record(status, exit_code, error.as_deref()),
             );
             if let Ok(json) = serde_json::to_string_pretty(&final_status) {
                 let _ = tokio::fs::write(&status_path_clone, json).await;
@@ -583,32 +569,11 @@ impl BackgroundTaskManager {
             }
             tasks_for_prune.write().await.remove(&task_id_clone);
 
-            // Read output preview for notification
-            let output_preview = tokio::fs::read_to_string(&output_path_clone)
+            let output = tokio::fs::read_to_string(&output_path_clone)
                 .await
-                .map(|s| {
-                    if s.len() > 500 {
-                        format!("{}...", crate::util::truncate_str(&s, 500))
-                    } else {
-                        s
-                    }
-                })
-                .unwrap_or_default();
-
-            // Publish completion event to the bus
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-                task_id: task_id_clone,
-                tool_name: tool_name_owned,
-                display_name: display_name_owned,
-                session_id: session_id_owned,
-                status,
-                exit_code,
-                output_preview,
-                output_file: output_path_clone,
-                duration_secs,
-                notify: notify_flag,
-                wake: wake_flag,
-            }));
+                .unwrap_or_else(|_| String::new());
+            final_status
+                .publish_completion(output_path_clone, final_status.completion_preview(output));
 
             result
         }));
@@ -773,9 +738,9 @@ impl BackgroundTaskManager {
 
             let mut final_status = TaskStatusFile {
                 task_id: task_id_clone.clone(),
-                tool_name: tool_name_owned.clone(),
-                display_name: display_name_owned.clone(),
-                session_id: session_id_owned.clone(),
+                tool_name: tool_name_owned,
+                display_name: display_name_owned,
+                session_id: session_id_owned,
                 status: status.clone(),
                 exit_code,
                 error: error.clone(),
@@ -792,6 +757,11 @@ impl BackgroundTaskManager {
                 event_history: prior_event_history,
                 stall_wake_seconds: None,
             };
+            // The task ID acknowledges admission, not the eventual workspace
+            // effect. Notify the user but never start another autonomous turn.
+            if final_status.outcome_unknown() {
+                final_status.wake = false;
+            }
             push_task_event(
                 &mut final_status,
                 terminal_event_record(status.clone(), exit_code, error.as_deref()),
@@ -811,25 +781,10 @@ impl BackgroundTaskManager {
             }
             tasks_for_prune.write().await.remove(&task_id_clone);
 
-            let output_preview = if output_text.len() > 500 {
-                format!("{}...", crate::util::truncate_str(&output_text, 500))
-            } else {
-                output_text
-            };
-
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-                task_id: task_id_clone,
-                tool_name: tool_name_owned,
-                display_name: display_name_owned,
-                session_id: session_id_owned,
-                status: status.clone(),
-                exit_code,
-                output_preview,
-                output_file: output_path_clone,
-                duration_secs,
-                notify: notify_flag,
-                wake: wake_flag,
-            }));
+            final_status.publish_completion(
+                output_path_clone,
+                final_status.completion_preview(output_text),
+            );
 
             Ok(TaskResult {
                 exit_code,
@@ -1311,19 +1266,8 @@ impl BackgroundTaskManager {
                 let _ = fs::write(&task.status_path, json).await;
             }
             let output_path = self.output_path_for(&final_status.task_id);
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-                task_id: final_status.task_id,
-                tool_name: final_status.tool_name,
-                display_name: final_status.display_name,
-                session_id: final_status.session_id,
-                status: final_status.status,
-                exit_code: final_status.exit_code,
-                output_preview: "Cancelled by user".to_string(),
-                output_file: output_path,
-                duration_secs: final_status.duration_secs.unwrap_or_default(),
-                notify: notify_flag,
-                wake: wake_flag,
-            }));
+            let message = "Cancelled by user".to_string();
+            final_status.publish_completion(output_path, message);
 
             Ok(true)
         } else {
@@ -1372,19 +1316,7 @@ impl BackgroundTaskManager {
             );
             self.write_status_file(&status_path, &status).await;
             let output_path = self.output_path_for(&status.task_id);
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-                task_id: status.task_id,
-                tool_name: status.tool_name,
-                display_name: status.display_name,
-                session_id: status.session_id,
-                status: status.status,
-                exit_code: status.exit_code,
-                output_preview: "Cancelled by user".to_string(),
-                output_file: output_path,
-                duration_secs: status.duration_secs.unwrap_or_default(),
-                notify: status.notify,
-                wake: status.wake,
-            }));
+            status.publish_completion(output_path, "Cancelled by user".to_string());
             Ok(true)
         }
     }
