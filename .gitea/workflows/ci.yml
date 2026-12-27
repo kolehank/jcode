@@ -1,0 +1,338 @@
+name: Rust CI
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+  CARGO_NET_RETRY: "10"
+  CARGO_HTTP_TIMEOUT: "60"
+  CARGO_HTTP_MULTIPLEXING: "false"
+  CARGO_BUILD_RUSTC_WRAPPER: ""
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  JCODE_CI: "1"
+  NODE_VERSION: "22.22.0"
+
+jobs:
+  quality:
+    name: 静态质量与预算门禁
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 国内镜像与网络预检（60 秒）
+        shell: bash
+        run: bash .gitea/scripts/preflight_rust.sh
+
+      - name: 安装 Rust stable 与配置 crates 国内源
+        shell: bash
+        run: bash .gitea/scripts/setup_rust.sh
+
+      - name: 检查模块声明
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 python3 scripts/check_module_files.py
+
+      - name: 检查代码体积预算
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 python3 scripts/check_code_size_budget.py
+
+      - name: 检查测试体积预算
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 python3 scripts/check_test_size_budget.py
+
+      - name: 检查 panic 预算
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 python3 scripts/check_panic_budget.py
+
+      - name: 检查吞错预算
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 python3 scripts/check_swallowed_error_budget.py
+
+      - name: 检查 crate 依赖边界
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 python3 scripts/check_dependency_boundaries.py
+
+      - name: 检查通配符再导出预算
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 python3 scripts/check_wildcard_reexport_budget.py
+
+      - name: 警告预算门禁契约测试
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 bash scripts/test_check_warning_budget.sh
+
+      - name: 验证 Cargo.lock 同步
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .gitea/scripts/run_with_timeout.py 300 \
+            "$(rustup which cargo)" metadata --locked --format-version 1 > /dev/null
+          git diff --exit-code -- Cargo.lock
+
+      - name: 检查 Rust 格式
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .gitea/scripts/run_with_timeout.py 300 \
+            "$(rustup which cargo)" fmt --all -- --check
+
+  scripts:
+    name: TypeScript SDK 与脚本自检测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: quality
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Node.js 并校验归档
+        shell: bash
+        run: |
+          set -euo pipefail
+          node_dist="node-v${NODE_VERSION}-linux-x64"
+          archive="${node_dist}.tar.xz"
+          base_url="https://registry.npmmirror.com/-/binary/node/v${NODE_VERSION}"
+          curl --noproxy '*' --fail --location --retry 5 --retry-all-errors \
+            --connect-timeout 20 --max-time 300 \
+            "${base_url}/${archive}" --output "${RUNNER_TEMP}/${archive}"
+          curl --noproxy '*' --fail --location --retry 5 --retry-all-errors \
+            --connect-timeout 20 --max-time 60 \
+            "${base_url}/SHASUMS256.txt" --output "${RUNNER_TEMP}/SHASUMS256.txt"
+          (cd "${RUNNER_TEMP}" && grep "  ${archive}$" SHASUMS256.txt | sha256sum --check --strict)
+          tar -xJf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}"
+          echo "${RUNNER_TEMP}/${node_dist}/bin" >> "${GITHUB_PATH}"
+          cat > "${RUNNER_TEMP}/gitea-ci.npmrc" <<'EOF'
+          registry=https://registry.npmmirror.com
+          fetch-timeout=300000
+          fetch-retries=5
+          fetch-retry-factor=2
+          fetch-retry-mintimeout=10000
+          fetch-retry-maxtimeout=120000
+          EOF
+          echo "NPM_CONFIG_USERCONFIG=${RUNNER_TEMP}/gitea-ci.npmrc" >> "${GITHUB_ENV}"
+
+      - name: 安装 TypeScript SDK 依赖
+        working-directory: sdk/typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ../../.gitea/scripts/run_with_timeout.py 600 \
+            npm ci --no-audit --no-fund --registry=https://registry.npmmirror.com
+
+      - name: 检查 TypeScript SDK
+        working-directory: sdk/typescript
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 ../../.gitea/scripts/run_with_timeout.py 600 npm run check
+
+      - name: 测试 SDK 发布版本
+        shell: bash
+        run: python3 .gitea/scripts/run_with_timeout.py 120 node --test scripts/test_version_sdk_release.mjs
+
+      - name: 验证 SDK 发布包
+        shell: bash
+        env:
+          npm_config_package_lock: "false"
+        run: python3 .gitea/scripts/run_with_timeout.py 900 bash scripts/test_sdk_package.sh
+
+      - name: 运行纯 Python 与 Shell 自检测试
+        shell: bash
+        run: python3 .gitea/scripts/run_script_checks.py
+
+  core:
+    name: Rust 核心编译与测试
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    needs: [quality, scripts]
+    env:
+      COLORTERM: truecolor
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 国内镜像与网络预检（60 秒）
+        shell: bash
+        run: bash .gitea/scripts/preflight_rust.sh
+
+      - name: 安装 Rust stable 与配置 crates 国内源
+        shell: bash
+        run: bash .gitea/scripts/setup_rust.sh
+
+      - name: 配置可用链接器
+        shell: bash
+        run: |
+          set -uo pipefail
+          if ! timeout 300 bash .gitea/scripts/setup_linker.sh; then
+            echo '::warning::国内 apt 源未能在五分钟内准备好 clang 与 mold，改用默认 cc。'
+          fi
+
+      - name: 准备测试日志目录
+        shell: bash
+        run: mkdir -p /tmp/jcode-cargo-tests
+
+      - name: Rust 与 TypeScript SDK 接口一致性
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 1200 \
+            "$(rustup which cargo)" test --locked -p jcode-sdk parity -- --nocapture \
+            2>&1 | tee /tmp/jcode-cargo-tests/01-sdk-parity.log
+
+      - name: app-core retention readiness 测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 1200 \
+            "$(rustup which cargo)" test --locked -p jcode-app-core --lib retention_readiness -- --nocapture \
+            2>&1 | tee /tmp/jcode-cargo-tests/02-retention-readiness.log
+
+      - name: app-core stdin forwarding 测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 1200 \
+            "$(rustup which cargo)" test --locked -p jcode-app-core --lib \
+            tool::bash::tests::test_stdin_forwarding -- --nocapture \
+            2>&1 | tee /tmp/jcode-cargo-tests/03-stdin-forwarding.log
+
+      - name: app-core browser session 测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 1200 \
+            "$(rustup which cargo)" test --locked -p jcode-app-core --lib browser_session -- --nocapture \
+            2>&1 | tee /tmp/jcode-cargo-tests/04-app-browser-session.log
+
+      - name: base secret input 测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 1200 \
+            "$(rustup which cargo)" test --locked -p jcode-base --lib secret_input -- --nocapture \
+            2>&1 | tee /tmp/jcode-cargo-tests/05-secret-input.log
+
+      - name: base browser session 测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 1200 \
+            "$(rustup which cargo)" test --locked -p jcode-base --lib browser_session -- --nocapture \
+            2>&1 | tee /tmp/jcode-cargo-tests/06-base-browser-session.log
+
+      - name: telemetry core 库测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 1200 \
+            "$(rustup which cargo)" test --locked -p jcode-telemetry-core --lib \
+            2>&1 | tee /tmp/jcode-cargo-tests/07-telemetry-core.log
+
+      - name: TUI 库串行测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 1800 \
+            "$(rustup which cargo)" test --locked -p jcode-tui --lib -- \
+            --test-threads=1 \
+            --skip test_prompt_entry_shimmer_color_moves_across_positions \
+            --skip right_fact_stack_uses_neutral_gray_except_for_context_usage \
+            2>&1 | tee /tmp/jcode-cargo-tests/08-tui.log
+
+      - name: provider matrix 测试
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 .gitea/scripts/run_with_timeout.py 900 \
+            "$(rustup which cargo)" test --locked --test provider_matrix \
+            2>&1 | tee /tmp/jcode-cargo-tests/09-provider-matrix.log
+
+      - name: 汇总并验证 Cargo 测试计数
+        if: always()
+        shell: bash
+        run: python3 .gitea/scripts/summarize_cargo_tests.py /tmp/jcode-cargo-tests
+
+  audit:
+    name: Rust 全量质量审计（手动）
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    needs: core
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 国内镜像与网络预检（60 秒）
+        shell: bash
+        run: bash .gitea/scripts/preflight_rust.sh
+
+      - name: 安装 Rust stable 与配置 crates 国内源
+        shell: bash
+        run: bash .gitea/scripts/setup_rust.sh
+
+      - name: 配置可用链接器
+        shell: bash
+        run: |
+          set -uo pipefail
+          if ! timeout 300 bash .gitea/scripts/setup_linker.sh; then
+            echo '::warning::国内 apt 源未能在五分钟内准备好 clang 与 mold，改用默认 cc。'
+          fi
+
+      - name: 全量检查所有目标与功能
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .gitea/scripts/run_with_timeout.py 3600 \
+            "$(rustup which cargo)" check --locked --all-targets --all-features
+
+      - name: 全量 Clippy 审计
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .gitea/scripts/run_with_timeout.py 3600 \
+            "$(rustup which cargo)" clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: 全量工作区测试
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p /tmp/jcode-manual-cargo-tests
+          python3 .gitea/scripts/run_with_timeout.py 5400 \
+            "$(rustup which cargo)" test --locked --workspace --all-targets \
+            2>&1 | tee /tmp/jcode-manual-cargo-tests/workspace.log
+
+      - name: 汇总并验证全量 Cargo 测试计数
+        if: always()
+        shell: bash
+        run: python3 .gitea/scripts/summarize_cargo_tests.py /tmp/jcode-manual-cargo-tests
+
+      - name: 审计未纳入必过的平台相关脚本测试
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          for test_file in \
+            tests/test_install_justrust_ci.py \
+            scripts/test_safety_budgets.py \
+            scripts/test_preview_release.py \
+            tests/test_package_preview_linux_hosted.py; do
+            if ! python3 .gitea/scripts/run_with_timeout.py 300 python3 "$test_file"; then
+              failed=1
+            fi
+          done
+          exit "$failed"
