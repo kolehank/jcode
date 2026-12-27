@@ -7,20 +7,18 @@ set -euo pipefail
 
 install_rustup() {
   local mirror="$1"
-  local dist_server update_root init_url crates_registry selected_host
+  local dist_server update_root init_url selected_host
   case "$mirror" in
     rsproxy)
       dist_server=https://rsproxy.cn
       update_root=https://rsproxy.cn/rustup
       init_url=https://rsproxy.cn/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
-      crates_registry='sparse+https://rsproxy.cn/index/'
       selected_host=rsproxy.cn
       ;;
     tuna)
       dist_server=https://mirrors.tuna.tsinghua.edu.cn/rustup
       update_root=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup
       init_url=https://mirrors.tuna.tsinghua.edu.cn/rustup/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
-      crates_registry='sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/'
       selected_host=mirrors.tuna.tsinghua.edu.cn
       ;;
     *)
@@ -51,15 +49,36 @@ install_rustup() {
   export PATH="$HOME/.cargo/bin:$PATH"
   {
     printf 'JCODE_RUSTUP_MIRROR=%s\n' "$mirror"
-    printf 'JCODE_CRATES_MIRROR=%s\n' "$mirror"
     printf 'RUSTUP_DIST_SERVER=%s\n' "$dist_server"
     printf 'RUSTUP_UPDATE_ROOT=%s\n' "$update_root"
     printf 'NO_PROXY=%s,%s,.%s\n' "${NO_PROXY:-}" "$selected_host" "$selected_host"
     printf 'no_proxy=%s,%s,.%s\n' "${no_proxy:-}" "$selected_host" "$selected_host"
   } >> "$GITHUB_ENV"
 
+  local crates_mirror crates_registry crates_host
+  crates_mirror="${JCODE_CRATES_MIRROR:-rsproxy}"
+  case "$crates_mirror" in
+    rsproxy)
+      crates_registry='sparse+https://rsproxy.cn/index/'
+      crates_host=rsproxy.cn
+      ;;
+    tuna)
+      crates_registry='sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/'
+      crates_host=mirrors.tuna.tsinghua.edu.cn
+      ;;
+    *)
+      printf '未知 crates 国内源：%s\n' "$crates_mirror" >&2
+      return 1
+      ;;
+  esac
+  {
+    printf 'JCODE_CRATES_MIRROR=%s\n' "$crates_mirror"
+    printf 'NO_PROXY=%s,%s,.%s\n' "${NO_PROXY:-}" "$crates_host" "$crates_host"
+    printf 'no_proxy=%s,%s,.%s\n' "${no_proxy:-}" "$crates_host" "$crates_host"
+  } >> "$GITHUB_ENV"
+
   mkdir -p "$HOME/.cargo"
-  if [ "$mirror" = rsproxy ]; then
+  if [ "$crates_mirror" = rsproxy ]; then
     cat > "$HOME/.cargo/config.toml" <<EOF
 [source.crates-io]
 replace-with = 'rsproxy-sparse'

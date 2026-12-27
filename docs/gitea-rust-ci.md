@@ -16,7 +16,7 @@
 
 | Job | 主要内容 | 时间上限 |
 | --- | --- | --- |
-| `静态质量与预算门禁` | 模块声明、六类代码预算、警告预算契约测试、`cargo metadata --locked`、锁文件无漂移、`cargo fmt --check` | 35 分钟 |
+| `静态质量与预算门禁` | 模块声明、六类代码预算、警告预算契约测试、`cargo metadata --locked --no-deps`、锁文件无漂移、`cargo fmt --check` | 35 分钟 |
 | `TypeScript SDK 与脚本自检测试` | Node.js 22.22.0、SDK 依赖锁定安装、类型检查与测试、发布版本测试、本地发布包消费测试、基线通过的 Python/Shell 自检测试 | 25 分钟 |
 | `Rust 核心编译与测试` | SDK parity、app-core 定向测试、base 定向测试、telemetry-core、单线程 TUI、provider matrix | 120 分钟 |
 
@@ -25,7 +25,7 @@
 ## 国内源与网络方案
 
 - Rustup 在 RsProxy 与清华 TUNA 间实测 HTTP 200 和响应耗时并择优，安装失败时允许切换另一个源重试一次。选中域名加入 `NO_PROXY`，国内下载直连。
-- crates.io 使用与 Rustup 选中源一致的 sparse 镜像。Cargo 配置写入容器 `$HOME/.cargo/config.toml`，仓库内 `.cargo/config.toml` 不变。
+- Rustup 与 crates 镜像独立选择：crates.io 固定使用 RsProxy sparse，避免 TUNA `config.json` 将 crate 下载重定向到 `static.crates.io` 导致冷缓存过慢。Cargo 配置写入容器 `$HOME/.cargo/config.toml`，仓库内 `.cargo/config.toml` 不变。
 - 全局固定 `RUSTUP_TOOLCHAIN=stable`，禁用仓库 rustc wrapper，限制为两个编译 job，并关闭 incremental，避免工具链抢切、峰值内存和缓存不一致。
 - 两个 GitHub git 依赖保持 `Cargo.lock` 原始 rev/tag 与 URL。预检通过 `git ls-remote` 验证可达性，Cargo 与 Git 保留 runner 原有代理环境，不改哈希、不使用第三方 GitHub 代理。
 - Node.js 22.22.0 与 npm 包使用 npmmirror；Node 归档通过官方 `SHASUMS256.txt` 校验。npm 超时为 300 秒、重试五次，SDK 发布包测试只执行本地 `npm pack` 和临时目录消费，不发布包。

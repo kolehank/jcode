@@ -89,7 +89,7 @@ esac
 
 {
   printf 'JCODE_RUSTUP_MIRROR=%s\n' "$selected"
-  printf 'JCODE_CRATES_MIRROR=%s\n' "$selected"
+  printf '%s\n' 'JCODE_CRATES_MIRROR=rsproxy'
   printf 'RUSTUP_DIST_SERVER=%s\n' "$rustup_dist_server"
   printf 'RUSTUP_UPDATE_ROOT=%s\n' "$rustup_update_root"
   printf 'JCODE_RUSTUP_INIT_URL=%s\n' "$rustup_init_url"
