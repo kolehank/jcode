@@ -3,9 +3,10 @@ set -euo pipefail
 
 if ! command -v clang >/dev/null 2>&1 || ! command -v mold >/dev/null 2>&1; then
   cat > /tmp/cn.sources <<'EOF'
-deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu noble main universe
-deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu noble-updates main universe
-deb https://mirrors.tuna.tsinghua.edu.cn/ubuntu noble-security main universe
+Types: deb
+URIs: https://mirrors.tuna.tsinghua.edu.cn/ubuntu
+Suites: noble noble-updates noble-security
+Components: main universe
 EOF
   apt_prefix=()
   if [ "$(id -u)" -ne 0 ]; then
