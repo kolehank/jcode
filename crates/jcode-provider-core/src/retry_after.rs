@@ -151,10 +151,12 @@ pub fn error_with_retry_after(message: String, retry_after: Option<RetryAfter>) 
 /// Recover a server retry hint from a provider error, including through anyhow
 /// context layers.
 pub fn retry_after_from_error(error: &Error) -> Option<Duration> {
-    error
+    let hint = error
         .chain()
-        .find_map(|source| source.downcast_ref::<RetryAfterError>())
-        .map(|error| error.retry_after.remaining())
+        .find_map(|source| source.downcast_ref::<RetryAfterError>())?;
+    crate::recovery::turn_stop(&format!("{error:#}"))
+        .is_none()
+        .then(|| hint.retry_after.remaining())
 }
 
 /// Select the delay before a retry, preferring a validated server hint over

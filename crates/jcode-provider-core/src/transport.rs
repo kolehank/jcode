@@ -32,6 +32,9 @@ pub async fn send_with_initial_response_timeout(
 /// that is likely to succeed on retry with a fresh connection.
 pub fn is_transient_transport_error(error_str: &str) -> bool {
     let lower = error_str.to_ascii_lowercase();
+    if crate::recovery::turn_stop_lowercase(&lower).is_some() {
+        return false;
+    }
     lower.contains("connection reset")
         || lower.contains("connection closed")
         || lower.contains("connection refused")

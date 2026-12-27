@@ -124,6 +124,16 @@ pub(crate) async fn stream_response(
         else {
             return Ok(());
         };
+        // A stop can be in a sibling detail field that quota formatting or
+        // request-shape recovery would discard. Never turn it into a retry.
+        if let Some(stop) = jcode_provider_core::recovery::turn_stop(&body) {
+            return Err(OpenAIStreamFailure::Other(anyhow::anyhow!(
+                "{} OpenAI API error {status}: {body}",
+                stop.marker()
+            )));
+        }
+        let retry_after =
+            retry_after.or_else(|| jcode_provider_core::retry_after::retry_after_body(&body));
         log_openai_stream_lifecycle(
             jcode_base::logging::LogLevel::Warn,
             "https_http_error",
@@ -287,6 +297,13 @@ pub(crate) async fn stream_response(
                     saw_message_end = true;
                 }
                 if let StreamEvent::Error { message, .. } = &event {
+                    // An error frame ends the response. Do not wait for EOF
+                    // or turn a terminal failure into a second timeout error.
+                    if jcode_provider_core::recovery::turn_stop(message).is_some() {
+                        return Err(OpenAIStreamFailure::Other(anyhow::Error::msg(
+                            message.clone(),
+                        )));
+                    }
                     if let Some(model_name) = request.get("model").and_then(|m| m.as_str()) {
                         maybe_record_runtime_model_unavailable_from_stream_error(
                             &catalog_scope,
@@ -312,6 +329,8 @@ pub(crate) async fn stream_response(
                             message
                         )));
                     }
+                    drop(tx.send(Ok(event)).await);
+                    return Ok(());
                 }
                 usage_recorder.observe(&event).await;
                 if tx.send(Ok(event)).await.is_err() {
@@ -339,7 +358,7 @@ pub(crate) async fn stream_response(
             Err(e) => {
                 let mut fields = vec![
                     ("model", request_model.clone()),
-                    ("error", e.to_string()),
+                    ("error", format!("{e:#}")),
                     (
                         "elapsed_ms",
                         stream_started_at.elapsed().as_millis().to_string(),
@@ -352,10 +371,9 @@ pub(crate) async fn stream_response(
                     "https_stream_error",
                     fields,
                 );
-                return Err(OpenAIStreamFailure::Other(anyhow::anyhow!(
-                    "Stream error: {}",
-                    e
-                )));
+                // The SSE parser already attaches "Stream error". Keep its typed
+                // cause for transport classification and retries.
+                return Err(OpenAIStreamFailure::Other(e));
             }
         }
     }
