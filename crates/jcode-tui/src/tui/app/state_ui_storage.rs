@@ -776,3 +776,19 @@ mod tests {
         );
     }
 }
+
+pub(super) fn claim_reload_input_file(path: &std::path::Path) -> Option<String> {
+    let data = match std::fs::read_to_string(path) {
+        Ok(data) => data,
+        Err(_) => return None,
+    };
+    // Two viewers can read the same session's handoff during one update.
+    // Only the one that consumed it may restore the draft or submission.
+    if let Err(error) = std::fs::remove_file(path) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            crate::logging::warn(&format!("Could not claim restored input file: {error}"));
+        }
+        return None;
+    }
+    Some(data)
+}

@@ -120,6 +120,9 @@ type SessionFileStatusResult = Result<SessionFileStatus, (ErrorCode, String)>;
 static NEXT_LEGACY_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_TEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+#[path = "translate_peer.rs"]
+mod peer;
+
 /// Per-connection translation state.
 #[derive(Debug, Default)]
 pub struct BridgeState {
@@ -222,7 +225,6 @@ pub struct BridgeState {
     /// Deltas can precede the first catalog or a delayed snapshot reply.
     model_usage_updates: BTreeMap<(String, String, String), jcode_harness_api::ModelUsage>,
 }
-
 impl BridgeState {
     pub fn with_crash_on_disconnect(crash_on_disconnect: bool) -> Self {
         Self {
@@ -262,7 +264,6 @@ struct PersistedSessionMetadata {
     #[serde(skip)]
     last_active_at_ms: Option<i64>,
 }
-
 impl PersistedSessionMetadata {
     fn display_title(&self) -> Option<String> {
         self.custom_title
@@ -298,7 +299,6 @@ struct RecentSessionIndexEntry {
     updated_at_ms: i64,
     last_active_at_ms: Option<i64>,
 }
-
 impl From<&RecentSessionIndexEntry> for PersistedSessionMetadata {
     fn from(entry: &RecentSessionIndexEntry) -> Self {
         Self {
@@ -328,7 +328,6 @@ pub fn legacy_event_may_block(event: &Value) -> bool {
         Some("state" | "side_panel_state" | "split_response" | "history")
     )
 }
-
 impl BridgeState {
     fn legacy_id(&mut self) -> u64 {
         NEXT_LEGACY_ID.fetch_add(1, Ordering::Relaxed)
@@ -2509,6 +2508,7 @@ impl BridgeState {
                     None => vec![],
                 }
             }
+            "peer_user_message" => self.peer_user_message_frames(event),
             "ack" => {
                 let id = event["id"].as_u64().unwrap_or(0);
                 // The daemon acking the in-flight `message` is the proof the

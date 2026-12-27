@@ -1,5 +1,7 @@
 #[path = "remote_events_reload_04/debug_frames.rs"]
 mod debug_frames;
+#[path = "remote_events_reload_04_worker_provider.rs"]
+mod remote_events_reload_04_worker_provider;
 #[test]
 fn test_remote_error_without_retry_recovers_pending_followups() {
     let mut app = create_test_app();
@@ -66,7 +68,6 @@ fn test_remote_error_without_retry_recovers_pending_followups() {
             .any(|m| m.role == "error" && m.content == "provider failed hard")
     );
 }
-
 #[test]
 fn test_remote_error_with_retryable_pending_schedules_retry() {
     let mut app = create_test_app();
@@ -117,7 +118,6 @@ fn test_remote_error_with_retryable_pending_schedules_retry() {
     );
     assert!(retry_notice.content.contains("Remote request failed"));
 }
-
 #[test]
 fn test_remote_non_retryable_error_gets_short_auto_poke_retry() {
     let mut app = create_test_app();

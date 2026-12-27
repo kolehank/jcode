@@ -220,7 +220,6 @@ struct ExplicitPinProvider {
     pin: Arc<std::sync::Mutex<Option<String>>>,
     set_model_requests: Arc<std::sync::Mutex<Vec<String>>>,
 }
-
 impl ExplicitPinProvider {
     fn new(model: &str) -> Self {
         Self {
@@ -285,7 +284,6 @@ fn content_text(content: &[ContentBlock]) -> &str {
 fn message_text(message: &Message) -> &str {
     content_text(&message.content)
 }
-
 #[test]
 fn agent_drop_removes_its_configured_session_tool_policy() {
     let provider: Arc<dyn Provider> = Arc::new(NativeAutoCompactionProvider);
@@ -3310,3 +3308,5 @@ async fn resume_heals_stale_credential_route_after_credential_type_change() {
 
 #[path = "agent_tests_additional_tests.rs"]
 mod additional_working_directory_moves_preserve_first_active_session_origin;
+#[path = "agent_tests/network_disconnect_recovery.rs"]
+mod network_disconnect_recovery;

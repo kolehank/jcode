@@ -239,3 +239,27 @@ pub(super) fn should_defer_history_for_runtime_identity_with_allow(
         None => false,
     }
 }
+
+/// Only the gateway's outer execution status counts, never an HTTP code or
+/// quoted rejection inside another failure.
+fn hosted_execution_failure(message: &str) -> Option<(&str, &str)> {
+    let message = message.trim();
+    message
+        .strip_prefix("Stream error: ")
+        .unwrap_or(message)
+        .strip_prefix("turn failed (")?
+        .split_once("): turn execution or persistence failed: ")
+}
+
+// The worker owns the retry policy for this inference. Its final, sanitized
+// HTTP status isn't a lost connection and doesn't prove how many attempts ran.
+// Match the gateway's complete worker_rejection::fallback envelope only.
+pub(super) fn hosted_worker_server_error(message: &str) -> Option<&str> {
+    let ("502 Bad Gateway", detail) = hosted_execution_failure(message)? else {
+        return None;
+    };
+    let status = detail
+        .strip_prefix("The model provider returned HTTP ")?
+        .strip_suffix(". Check the provider's service status.")?;
+    matches!(status.as_bytes(), [b'5', b'0'..=b'9', b'0'..=b'9']).then_some(detail)
+}

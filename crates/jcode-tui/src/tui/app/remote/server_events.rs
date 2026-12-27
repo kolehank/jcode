@@ -20,56 +20,12 @@ fn allow_runtime_identity_mismatch() -> bool {
     std::env::var_os("JCODE_ALLOW_SERVER_VERSION_MISMATCH").is_some()
 }
 
-const AUTO_RELOAD_LOOP_GUARD_ENV: &str = "JCODE_AUTO_RELOAD_LOOP_GUARD";
-const AUTO_RELOAD_LOOP_WINDOW_SECS: u64 = 30;
-const AUTO_RELOAD_LOOP_MAX_ATTEMPTS: u32 = 2;
-
-fn parse_auto_reload_loop_guard(raw: &str) -> Option<(u64, u32)> {
-    let (ts, count) = raw.split_once(':')?;
-    Some((ts.parse().ok()?, count.parse().ok()?))
-}
-
-fn format_next_auto_reload_loop_guard(prev: Option<&str>, now_secs: u64) -> String {
-    let next_count = prev
-        .and_then(parse_auto_reload_loop_guard)
-        .filter(|(ts, _)| now_secs.saturating_sub(*ts) <= AUTO_RELOAD_LOOP_WINDOW_SECS)
-        .map(|(_, count)| count.saturating_add(1))
-        .unwrap_or(1);
-    format!("{now_secs}:{next_count}")
-}
-
-fn auto_reload_loop_guard_tripped_at(raw: Option<&str>, now_secs: u64) -> bool {
-    raw.and_then(parse_auto_reload_loop_guard)
-        .is_some_and(|(ts, count)| {
-            now_secs.saturating_sub(ts) <= AUTO_RELOAD_LOOP_WINDOW_SECS
-                && count >= AUTO_RELOAD_LOOP_MAX_ATTEMPTS
-        })
-}
-
-pub(super) fn record_auto_reload_attempt() {
-    let now_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let prev = std::env::var(AUTO_RELOAD_LOOP_GUARD_ENV).ok();
-    let next = format_next_auto_reload_loop_guard(prev.as_deref(), now_secs);
-    crate::env::set_var(AUTO_RELOAD_LOOP_GUARD_ENV, next);
-}
-
-fn auto_reload_loop_guard_tripped() -> bool {
-    let now_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let raw = std::env::var(AUTO_RELOAD_LOOP_GUARD_ENV).ok();
-    auto_reload_loop_guard_tripped_at(raw.as_deref(), now_secs)
-}
-
-fn clear_auto_reload_loop_guard() {
-    if std::env::var_os(AUTO_RELOAD_LOOP_GUARD_ENV).is_some() {
-        crate::env::remove_var(AUTO_RELOAD_LOOP_GUARD_ENV);
-    }
-}
+#[path = "server_events_autoreload.rs"]
+mod auto_reload;
+pub(super) use auto_reload::{
+    auto_reload_loop_guard_tripped, auto_reload_loop_guard_tripped_at,
+    clear_auto_reload_loop_guard, format_next_auto_reload_loop_guard, record_auto_reload_attempt,
+};
 
 /// Parse a jcode version string into an orderable `(major, minor, patch)`, but
 /// only for *clean release* builds.
@@ -1207,7 +1163,11 @@ fn handle_server_event_inner(
                 crate::provider::parse_failover_prompt_message(&message).is_some();
             let is_permanent_refresh_rejection =
                 crate::auth::refresh_state::error_is_permanent_rejection(&message);
-            let reset_duration = if is_failover_prompt || is_permanent_refresh_rejection {
+            let worker_server_error = event_dispatch::hosted_worker_server_error(&message);
+            let skip_rate_limit = is_failover_prompt
+                || is_permanent_refresh_rejection
+                || worker_server_error.is_some();
+            let reset_duration = if skip_rate_limit {
                 None
             } else {
                 retry_after_secs
@@ -1270,10 +1230,11 @@ fn handle_server_event_inner(
                     raw_input: app.last_submitted_input.clone(),
                 }
             });
+            let error_display = worker_server_error.unwrap_or(&message);
             if !is_failover_prompt {
                 app.push_display_message(DisplayMessage {
                     role: "error".to_string(),
-                    content: App::compact_provider_failure(&message),
+                    content: App::compact_provider_failure(error_display),
                     tool_calls: vec![],
                     duration_secs: None,
                     title: None,
@@ -1296,6 +1257,10 @@ fn handle_server_event_inner(
             }
             remote.clear_pending();
             remote.reset_call_output_tokens_seen();
+            if worker_server_error.is_some() {
+                app.stop_worker_provider_error(&message, failed_fallback_payload);
+                return false;
+            }
             // Account quota exhaustion (e.g. OpenAI `usage_limit_reached`):
             // the error line above is the whole explanation. Offer the next
             // pool account as one line and skip retry/poke chatter, since

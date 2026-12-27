@@ -6,6 +6,31 @@ impl App {
     /// [`Self::offer_fallback_after_error`] with an explicitly captured resend
     /// payload, for callers whose error-cleanup already cleared the pending
     /// retry slot before the offer could be armed.
+    /// Stop this dispatch, not the user's poke preference for future turns.
+    pub(in super::super) fn stop_turn_resend(&mut self) {
+        self.cancel_pending_provider_failover("Automatic resend stopped");
+        self.clear_pending_fallback_offer();
+        self.restore_terminal_remote_retry_input();
+        self.clear_pending_remote_retry();
+        self.overnight_auto_poke = None;
+        crate::tui::app::commands::clear_queued_poke_messages(self);
+    }
+
+    pub(in super::super) fn stop_worker_provider_error(
+        &mut self,
+        message: &str,
+        failed_payload: Option<super::super::FallbackResendPayload>,
+    ) {
+        // Do not restart the worker's transport budget by resending the entire
+        // turn. Keep the existing manual choice for typed input, never stage a
+        // switch for a background continuation.
+        self.stop_turn_resend();
+        self.set_status_notice("Provider error. Automatic resend stopped.");
+        if let Some(draft) = failed_payload.filter(|p| !p.is_system && !p.auto_retry) {
+            self.offer_fallback_after_error_with_payload(message, Some(draft));
+        }
+    }
+
     pub(in super::super) fn offer_fallback_after_error_with_payload(
         &mut self,
         error: &str,
