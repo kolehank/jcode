@@ -120,11 +120,11 @@ type SessionFileStatusResult = Result<SessionFileStatus, (ErrorCode, String)>;
 static NEXT_LEGACY_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_TEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Per-connection translation state.
-#[derive(Debug, Default)]
 #[path = "translate_peer.rs"]
 mod peer;
 
+/// Per-connection translation state.
+#[derive(Debug, Default)]
 pub struct BridgeState {
     turn_fence: turn_identity::TurnFence,
     /// Refreshed from an authoritative source-daemon Ping before each list.
