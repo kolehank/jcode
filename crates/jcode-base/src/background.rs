@@ -20,6 +20,7 @@ use tokio::task::JoinHandle;
 use tokio::time::{Duration, Instant as TokioInstant, MissedTickBehavior};
 
 mod model;
+mod reload;
 #[path = "background/stall_watchdog.rs"]
 mod stall_watchdog;
 
@@ -33,6 +34,26 @@ use model::{
     EXIT_MARKER_PREFIX, RunningTask, normalize_delivery, progress_equivalent,
     progress_event_record, progress_wait_reason, push_task_event, task_dir, terminal_event_record,
 };
+
+impl TaskStatusFile {
+    // Publish the same snapshot we persisted, including its delivery flags.
+    fn publish_completion(&self, output_file: PathBuf, output_preview: String) {
+        Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
+            task_id: self.task_id.clone(),
+            tool_name: self.tool_name.clone(),
+            display_name: self.display_name.clone(),
+            session_id: self.session_id.clone(),
+            status: self.status.clone(),
+            exit_code: self.exit_code,
+            output_preview,
+            output_file,
+            // Reconciled tasks may have no usable start time.
+            duration_secs: self.duration_secs.unwrap_or(0.0),
+            notify: self.notify,
+            wake: self.wake,
+        }));
+    }
+}
 
 /// Manages background task execution
 pub struct BackgroundTaskManager {
@@ -200,29 +221,12 @@ impl BackgroundTaskManager {
         status.pid = Some(pid);
         push_task_event(
             &mut status,
-            terminal_event_record(final_status.clone(), exit_code, final_error.as_deref()),
+            terminal_event_record(final_status, exit_code, final_error.as_deref()),
         );
 
         self.write_status_file(status_path, &status).await;
 
-        let output_preview = if output.len() > 500 {
-            format!("{}...", crate::util::truncate_str(&output, 500))
-        } else {
-            output
-        };
-        Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-            task_id: status.task_id.clone(),
-            tool_name: status.tool_name.clone(),
-            display_name: status.display_name.clone(),
-            session_id: status.session_id.clone(),
-            status: final_status,
-            exit_code,
-            output_preview,
-            output_file: output_path,
-            duration_secs: duration_secs.unwrap_or_default(),
-            notify: status.notify,
-            wake: status.wake,
-        }));
+        status.publish_completion(output_path, status.completion_preview(output));
 
         status
     }
@@ -300,24 +304,7 @@ impl BackgroundTaskManager {
 
         let output_path = self.output_path_for(&status.task_id);
         let output = fs::read_to_string(&output_path).await.unwrap_or_default();
-        let output_preview = if output.len() > 500 {
-            format!("{}...", crate::util::truncate_str(&output, 500))
-        } else {
-            output
-        };
-        Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-            task_id: status.task_id.clone(),
-            tool_name: status.tool_name.clone(),
-            display_name: status.display_name.clone(),
-            session_id: status.session_id.clone(),
-            status: BackgroundTaskStatus::Failed,
-            exit_code: None,
-            output_preview,
-            output_file: output_path,
-            duration_secs: duration_secs.unwrap_or_default(),
-            notify: status.notify,
-            wake: status.wake,
-        }));
+        status.publish_completion(output_path, status.completion_preview(output));
 
         status
     }
@@ -539,9 +526,9 @@ impl BackgroundTaskManager {
             // Update status file
             let mut final_status = TaskStatusFile {
                 task_id: task_id_clone.clone(),
-                tool_name: tool_name_owned.clone(),
-                display_name: display_name_owned.clone(),
-                session_id: session_id_owned.clone(),
+                tool_name: tool_name_owned,
+                display_name: display_name_owned,
+                session_id: session_id_owned,
                 status: status.clone(),
                 exit_code,
                 error: error.clone(),
@@ -560,7 +547,7 @@ impl BackgroundTaskManager {
             };
             push_task_event(
                 &mut final_status,
-                terminal_event_record(status.clone(), exit_code, error.as_deref()),
+                terminal_event_record(status, exit_code, error.as_deref()),
             );
             if let Ok(json) = serde_json::to_string_pretty(&final_status) {
                 let _ = tokio::fs::write(&status_path_clone, json).await;
@@ -582,32 +569,11 @@ impl BackgroundTaskManager {
             }
             tasks_for_prune.write().await.remove(&task_id_clone);
 
-            // Read output preview for notification
-            let output_preview = tokio::fs::read_to_string(&output_path_clone)
+            let output = tokio::fs::read_to_string(&output_path_clone)
                 .await
-                .map(|s| {
-                    if s.len() > 500 {
-                        format!("{}...", crate::util::truncate_str(&s, 500))
-                    } else {
-                        s
-                    }
-                })
-                .unwrap_or_default();
-
-            // Publish completion event to the bus
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-                task_id: task_id_clone,
-                tool_name: tool_name_owned,
-                display_name: display_name_owned,
-                session_id: session_id_owned,
-                status,
-                exit_code,
-                output_preview,
-                output_file: output_path_clone,
-                duration_secs,
-                notify: notify_flag,
-                wake: wake_flag,
-            }));
+                .unwrap_or_else(|_| String::new());
+            final_status
+                .publish_completion(output_path_clone, final_status.completion_preview(output));
 
             result
         }));
@@ -730,12 +696,15 @@ impl BackgroundTaskManager {
             let duration_secs = started_at.elapsed().as_secs_f64();
 
             let (status, exit_code, error, output_text) = match tool_result {
-                Ok(Ok(output)) => (
-                    BackgroundTaskStatus::Completed,
-                    Some(0),
-                    None,
-                    output.output,
-                ),
+                Ok(Ok(output)) => {
+                    let result = TaskResult::adopted(&tool_name_owned, &output);
+                    (
+                        result.status.unwrap_or(BackgroundTaskStatus::Failed),
+                        result.exit_code,
+                        result.error,
+                        output.output,
+                    )
+                }
                 Ok(Err(e)) => (
                     BackgroundTaskStatus::Failed,
                     None,
@@ -769,9 +738,9 @@ impl BackgroundTaskManager {
 
             let mut final_status = TaskStatusFile {
                 task_id: task_id_clone.clone(),
-                tool_name: tool_name_owned.clone(),
-                display_name: display_name_owned.clone(),
-                session_id: session_id_owned.clone(),
+                tool_name: tool_name_owned,
+                display_name: display_name_owned,
+                session_id: session_id_owned,
                 status: status.clone(),
                 exit_code,
                 error: error.clone(),
@@ -788,6 +757,11 @@ impl BackgroundTaskManager {
                 event_history: prior_event_history,
                 stall_wake_seconds: None,
             };
+            // The task ID acknowledges admission, not the eventual workspace
+            // effect. Notify the user but never start another autonomous turn.
+            if final_status.outcome_unknown() {
+                final_status.wake = false;
+            }
             push_task_event(
                 &mut final_status,
                 terminal_event_record(status.clone(), exit_code, error.as_deref()),
@@ -807,25 +781,10 @@ impl BackgroundTaskManager {
             }
             tasks_for_prune.write().await.remove(&task_id_clone);
 
-            let output_preview = if output_text.len() > 500 {
-                format!("{}...", crate::util::truncate_str(&output_text, 500))
-            } else {
-                output_text
-            };
-
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-                task_id: task_id_clone,
-                tool_name: tool_name_owned,
-                display_name: display_name_owned,
-                session_id: session_id_owned,
-                status: status.clone(),
-                exit_code,
-                output_preview,
-                output_file: output_path_clone,
-                duration_secs,
-                notify: notify_flag,
-                wake: wake_flag,
-            }));
+            final_status.publish_completion(
+                output_path_clone,
+                final_status.completion_preview(output_text),
+            );
 
             Ok(TaskResult {
                 exit_code,
@@ -1307,19 +1266,8 @@ impl BackgroundTaskManager {
                 let _ = fs::write(&task.status_path, json).await;
             }
             let output_path = self.output_path_for(&final_status.task_id);
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-                task_id: final_status.task_id,
-                tool_name: final_status.tool_name,
-                display_name: final_status.display_name,
-                session_id: final_status.session_id,
-                status: final_status.status,
-                exit_code: final_status.exit_code,
-                output_preview: "Cancelled by user".to_string(),
-                output_file: output_path,
-                duration_secs: final_status.duration_secs.unwrap_or_default(),
-                notify: notify_flag,
-                wake: wake_flag,
-            }));
+            let message = "Cancelled by user".to_string();
+            final_status.publish_completion(output_path, message);
 
             Ok(true)
         } else {
@@ -1368,97 +1316,9 @@ impl BackgroundTaskManager {
             );
             self.write_status_file(&status_path, &status).await;
             let output_path = self.output_path_for(&status.task_id);
-            Bus::global().publish(BusEvent::BackgroundTaskCompleted(BackgroundTaskCompleted {
-                task_id: status.task_id,
-                tool_name: status.tool_name,
-                display_name: status.display_name,
-                session_id: status.session_id,
-                status: status.status,
-                exit_code: status.exit_code,
-                output_preview: "Cancelled by user".to_string(),
-                output_file: output_path,
-                duration_secs: status.duration_secs.unwrap_or_default(),
-                notify: status.notify,
-                wake: status.wake,
-            }));
+            status.publish_completion(output_path, "Cancelled by user".to_string());
             Ok(true)
         }
-    }
-
-    /// Abort every live in-process task before an exec-based server reload.
-    ///
-    /// `exec` replaces the process image without running destructors, so
-    /// without this the spawned task futures simply vanish: their
-    /// `kill_on_drop` children (e.g. cargo builds) are never killed and keep
-    /// running orphaned, and their status files stay `Running` until the next
-    /// process's reconcile sweep happens to notice. Aborting the handles here
-    /// drops the futures (killing children) and persisting a terminal
-    /// `Failed` status makes the interruption deterministic and immediately
-    /// visible to `bg wait`/`bg status` and self-dev queue reconciliation.
-    ///
-    /// Returns the number of tasks finalized.
-    pub async fn abort_live_tasks_for_reload(&self) -> usize {
-        let tasks: Vec<RunningTask> = {
-            let mut map = self.tasks.write().await;
-            map.drain().map(|(_, task)| task).collect()
-        };
-        let mut finalized = 0;
-
-        for task in tasks {
-            task.handle.abort();
-            // Wait (bounded) for the aborted future to actually drop, so
-            // kill_on_drop children are killed before the upcoming exec.
-            let _ = tokio::time::timeout(Duration::from_secs(2), task.handle).await;
-
-            let (notify_flag, wake_flag) = *task.delivery_flags.borrow();
-            let prior_status = self.read_status_file(&task.status_path).await;
-            // If the task won the race and finished naturally, keep its real
-            // terminal status instead of stamping it as interrupted.
-            if prior_status
-                .as_ref()
-                .is_some_and(|status| status.status != BackgroundTaskStatus::Running)
-            {
-                continue;
-            }
-            let error = "Interrupted by server reload: the owning server process was replaced before the task finished".to_string();
-            let mut final_status = TaskStatusFile {
-                task_id: task.task_id,
-                tool_name: task.tool_name,
-                display_name: prior_status
-                    .as_ref()
-                    .and_then(|status| status.display_name.clone())
-                    .or(task.display_name),
-                session_id: task.session_id,
-                status: BackgroundTaskStatus::Failed,
-                exit_code: None,
-                error: Some(error.clone()),
-                started_at: task.started_at_rfc3339,
-                completed_at: Some(chrono::Utc::now().to_rfc3339()),
-                duration_secs: Some(task.started_at.elapsed().as_secs_f64()),
-                pid: None,
-                owner_pid: Some(std::process::id()),
-                owner_instance: Some(model::process_instance_token().to_string()),
-                detached: false,
-                notify: notify_flag,
-                wake: wake_flag,
-                progress: prior_status
-                    .as_ref()
-                    .and_then(|status| status.progress.clone()),
-                event_history: prior_status
-                    .map(|status| status.event_history)
-                    .unwrap_or_default(),
-                stall_wake_seconds: None,
-            };
-            push_task_event(
-                &mut final_status,
-                terminal_event_record(BackgroundTaskStatus::Failed, None, Some(&error)),
-            );
-            self.write_status_file(&task.status_path, &final_status)
-                .await;
-            finalized += 1;
-        }
-
-        finalized
     }
 
     /// Best-effort synchronous snapshot of currently running tasks.

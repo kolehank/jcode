@@ -760,28 +760,18 @@ fn build_detached_shell_wrapper(command: &str) -> StdCommand {
     cmd
 }
 
-fn format_command_output(mut output: String, exit_code: Option<i32>) -> String {
-    if output.len() > MAX_OUTPUT_LEN {
-        output = truncate_str(&output, MAX_OUTPUT_LEN).to_string();
-        output.push_str("\n... (output truncated)");
-    }
-
-    if let Some(code) = exit_code.filter(|code| *code != 0) {
-        output.push_str(&format!("\n\nExit code: {}", code));
-    }
-
-    if output.trim().is_empty() {
-        "Command completed successfully (no output)".to_string()
-    } else {
-        output
-    }
-}
-
 #[cfg(test)]
 #[path = "bash_utf8_truncation_tests.rs"]
 mod utf8_truncation_tests;
 
 pub struct BashTool;
+
+#[path = "bash_handoff.rs"]
+mod bash_handoff;
+pub(crate) use bash_handoff::AGENT_HANDOFF;
+#[cfg(test)]
+use bash_handoff::format_command_output;
+use bash_handoff::{agent_handoff, agent_handoff_output, command_receipt};
 
 impl BashTool {
     pub fn new() -> Self {
@@ -1020,39 +1010,42 @@ impl BashTool {
                     }
                     output.push_str(&stderr);
                 }
-                let output = format_command_output(output, status.code());
-                Ok(ToolOutput::new(output).with_title(title_for_work))
+                Ok(command_receipt(output, status.code()).with_title(title_for_work))
             });
 
-        match tokio::time::timeout(timeout_duration, &mut work_handle).await {
-            Ok(join_result) => match join_result {
+        // Prefer an available exit over any concurrent handoff. Once promoted,
+        // only the manager awaits the process, not another foreground timer.
+        let request = tokio::select! {
+            biased;
+            join_result = &mut work_handle => return match join_result {
                 Ok(Ok(output)) => Ok(output),
                 Ok(Err(e)) => Err(anyhow::anyhow!("Command failed: {}", e)),
                 Err(join_err) => Err(anyhow::anyhow!("Command task panicked: {}", join_err)),
             },
-            Err(_) => {
-                // Timed out, but the command is still running. Instead of killing
-                // it, promote it to a background task so it keeps running, renders
-                // as a background-task card, and the agent is told where to find it.
-                let display_name =
-                    summarize_background_command(params.intent.as_deref(), &params.command);
-                let info = crate::background::global()
-                    .adopt_with_options(
-                        "bash",
-                        Some(display_name.clone()),
-                        &ctx.session_id,
-                        params.notify,
-                        params.wake,
-                        work_handle,
-                    )
-                    .await;
-                // Route progress parsed from the still-running command's output
-                // to the new background task, including any update seen before
-                // promotion, so the task row shows real progress from the start.
-                promoted_progress.attach_task(&info.task_id).await;
+            reason = agent_handoff() => Some(reason),
+            _ = tokio::time::sleep(timeout_duration) => None,
+        };
+        let display_name = summarize_background_command(params.intent.as_deref(), &params.command);
+        let info = crate::background::global()
+            .adopt_with_options(
+                "bash",
+                Some(display_name.clone()),
+                &ctx.session_id,
+                params.notify,
+                params.wake,
+                work_handle,
+            )
+            .await;
+        // Route progress parsed from the still-running command's output
+        // to the new background task, including any update seen before
+        // promotion, so the task row shows real progress from the start.
+        promoted_progress.attach_task(&info.task_id).await;
+        if let Some(reason) = request {
+            return Ok(agent_handoff_output(&info, &display_name, &reason));
+        }
 
-                let output = format!(
-                    "Command exceeded the foreground timeout after {:.1}s and is continuing in background (not killed).\n\n\
+        let output = format!(
+            "Command exceeded the foreground timeout after {:.1}s and is continuing in background (not killed).\n\n\
                      Task ID: {}\n\
                      Name: {}\n\
                      Output file: {}\n\
@@ -1060,26 +1053,24 @@ impl BashTool {
                      {BACKGROUND_WAIT_GUIDANCE}\n\n\
                      The command is still running; do not rerun it unless you intentionally want a second copy.\n\
                      If you expected it to finish quickly and it did not, the `timeout` parameter is in MILLISECONDS; pass a larger value or omit it.",
-                    timeout_ms as f64 / 1000.0,
-                    info.task_id,
-                    display_name,
-                    info.output_file.display(),
-                    info.status_file.display(),
-                );
+            timeout_ms as f64 / 1000.0,
+            info.task_id,
+            display_name,
+            info.output_file.display(),
+            info.status_file.display(),
+        );
 
-                Ok(ToolOutput::new(output)
-                    .with_title(title)
-                    .with_metadata(json!({
-                        "background": true,
-                        "task_id": info.task_id,
-                        "display_name": display_name,
-                        "output_file": info.output_file.to_string_lossy(),
-                        "status_file": info.status_file.to_string_lossy(),
-                        "timeout_promoted": true,
-                        "foreground_timeout_ms": timeout_ms,
-                    })))
-            }
-        }
+        Ok(ToolOutput::new(output)
+            .with_title(title)
+            .with_metadata(json!({
+                "background": true,
+                "task_id": info.task_id,
+                "display_name": display_name,
+                "output_file": info.output_file.to_string_lossy(),
+                "status_file": info.status_file.to_string_lossy(),
+                "timeout_promoted": true,
+                "foreground_timeout_ms": timeout_ms,
+            })))
     }
 
     #[cfg(unix)]
@@ -1121,44 +1112,60 @@ impl BashTool {
 
         let mut child = crate::platform::spawn_detached(&mut cmd)?;
         let pid = child.id();
-        let shutdown_signal = ctx.graceful_shutdown_signal.clone();
-
-        loop {
+        let mut handoff = std::pin::pin!(agent_handoff());
+        enum Promotion {
+            Timeout,
+            Reload,
+            Agent(String),
+        }
+        let promotion = loop {
             if let Some(status) = child.try_wait()? {
                 let output = tokio::fs::read_to_string(&info.output_file)
                     .await
                     .unwrap_or_default();
                 let _ = tokio::fs::remove_file(&info.output_file).await;
                 let _ = tokio::fs::remove_file(&info.status_file).await;
-                return Ok(
-                    ToolOutput::new(format_command_output(output, status.code())).with_title(
-                        params
-                            .intent
-                            .clone()
-                            .unwrap_or_else(|| params.command.clone()),
-                    ),
-                );
+                return Ok(command_receipt(output, status.code()).with_title(
+                    params
+                        .intent
+                        .clone()
+                        .unwrap_or_else(|| params.command.clone()),
+                ));
             }
 
             if started.elapsed() >= timeout_duration {
-                let elapsed = started.elapsed();
-                manager
-                    .register_detached_task(
-                        &info,
-                        "bash",
-                        Some(display_name.clone()),
-                        &ctx.session_id,
-                        pid,
-                        &started_at,
-                        params.notify,
-                        params.wake,
-                    )
-                    .await;
-                // Detached commands write straight to the output file, so no
-                // in-process reader sees their output. Follow the file to keep
-                // the task's progress bar live.
-                spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
-
+                break Promotion::Timeout;
+            }
+            if ctx
+                .graceful_shutdown_signal
+                .as_ref()
+                .is_some_and(|s| s.is_set())
+            {
+                break Promotion::Reload;
+            }
+            tokio::select! {
+                reason = &mut handoff => break Promotion::Agent(reason),
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
+            }
+        };
+        let elapsed = started.elapsed();
+        manager
+            .register_detached_task(
+                &info,
+                "bash",
+                Some(display_name.clone()),
+                &ctx.session_id,
+                pid,
+                &started_at,
+                params.notify,
+                params.wake,
+            )
+            .await;
+        // Detached commands write directly to the file. Follow it for progress.
+        spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
+        match promotion {
+            Promotion::Agent(reason) => Ok(agent_handoff_output(&info, &display_name, &reason)),
+            Promotion::Timeout => {
                 let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
                 let output = format!(
                     "Command exceeded the foreground timeout after {:.1}s and is continuing in background.\n\n\
@@ -1176,7 +1183,7 @@ impl BashTool {
                     info.output_file.display(),
                     info.status_file.display(),
                 );
-                return Ok(ToolOutput::new(output)
+                Ok(ToolOutput::new(output)
                     .with_title(
                         params
                             .intent
@@ -1192,34 +1199,16 @@ impl BashTool {
                         "foreground_timeout_ms": timeout_ms,
                         "foreground_elapsed_ms": elapsed_ms,
                         "pid": pid,
-                    })));
+                    })))
             }
-
-            if shutdown_signal
-                .as_ref()
-                .map(|signal| signal.is_set())
-                .unwrap_or(false)
-            {
-                manager
-                    .register_detached_task(
-                        &info,
-                        "bash",
-                        Some(display_name.clone()),
-                        &ctx.session_id,
-                        pid,
-                        &started_at,
-                        params.notify,
-                        params.wake,
-                    )
-                    .await;
-                spawn_detached_progress_follower(info.task_id.clone(), info.output_file.clone());
+            Promotion::Reload => {
                 let output = format!(
                     "Command continued in background due to reload.\n\nTask ID: {}\nOutput file: {}\nStatus file: {}\n\n{BACKGROUND_WAIT_GUIDANCE}",
                     info.task_id,
                     info.output_file.display(),
                     info.status_file.display(),
                 );
-                return Ok(ToolOutput::new(output)
+                Ok(ToolOutput::new(output)
                     .with_title(
                         params
                             .intent
@@ -1233,10 +1222,8 @@ impl BashTool {
                         "status_file": info.status_file.to_string_lossy(),
                         "reload_persisted": true,
                         "pid": pid,
-                    })));
+                    })))
             }
-
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     }
 

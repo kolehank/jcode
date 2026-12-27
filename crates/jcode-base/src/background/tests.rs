@@ -4,6 +4,7 @@ use anyhow::anyhow;
 use tempfile::tempdir;
 use tokio::time::{Duration, sleep};
 
+mod stall;
 #[tokio::test]
 async fn silent_background_task_still_publishes_started_activity() {
     let mut events = Bus::global().subscribe();
@@ -52,7 +53,12 @@ async fn assert_adopted_owner_cancelled(reload: bool) -> Result<()> {
     });
     let info = manager.adopt("agentgrep", "cancel-owner", handle).await;
     if reload {
-        assert_eq!(manager.abort_live_tasks_for_reload().await, 1);
+        assert_eq!(
+            manager
+                .abort_live_tasks_for_reload_with_grace(Duration::ZERO)
+                .await,
+            1
+        );
     } else {
         assert!(manager.cancel(&info.task_id).await?);
     }
@@ -916,130 +922,6 @@ async fn abort_live_tasks_for_reload_keeps_naturally_finished_status() -> Result
     Ok(())
 }
 
-#[tokio::test(start_paused = true)]
-async fn stall_watchdog_fires_and_wait_returns_stalled() -> Result<()> {
-    let tmp = tempdir()?;
-    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
-
-    let info = manager
-        .spawn_with_notify(
-            "bash",
-            Some("quiet task".to_string()),
-            "session-stall-fire",
-            false,
-            false,
-            |_output_path| async move {
-                // Hang well past the stall window without producing output.
-                sleep(Duration::from_secs(3600)).await;
-                Ok(TaskResult::completed(Some(0)))
-            },
-        )
-        .await;
-
-    // Requested window below the minimum is clamped up.
-    let effective = manager
-        .arm_stall_watchdog(&info.task_id, 1)
-        .await
-        .ok_or_else(|| anyhow!("watchdog should arm on a running task"))?;
-    assert_eq!(effective, BackgroundTaskManager::MIN_STALL_WAKE_SECONDS);
-
-    let status = manager
-        .status(&info.task_id)
-        .await
-        .ok_or_else(|| anyhow!("status should exist"))?;
-    assert_eq!(status.stall_wake_seconds, Some(effective));
-
-    let wait_result = manager
-        .wait(&info.task_id, Duration::from_secs(600), false)
-        .await
-        .ok_or_else(|| anyhow!("task should exist"))?;
-    assert_eq!(wait_result.reason, BackgroundTaskWaitReason::Stalled);
-    assert_eq!(wait_result.task.status, BackgroundTaskStatus::Running);
-
-    manager.cancel(&info.task_id).await?;
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
-async fn stall_watchdog_does_not_fire_for_task_that_finishes() -> Result<()> {
-    let tmp = tempdir()?;
-    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
-    let mut bus_rx = Bus::global().subscribe();
-
-    let info = manager
-        .spawn_with_notify(
-            "bash",
-            None,
-            "session-stall-no-fire",
-            false,
-            false,
-            |output_path| async move {
-                sleep(Duration::from_secs(10)).await;
-                tokio::fs::write(&output_path, "done").await?;
-                Ok(TaskResult::completed(Some(0)))
-            },
-        )
-        .await;
-
-    manager
-        .arm_stall_watchdog(&info.task_id, 30)
-        .await
-        .ok_or_else(|| anyhow!("watchdog should arm on a running task"))?;
-
-    let wait_result = manager
-        .wait(&info.task_id, Duration::from_secs(600), false)
-        .await
-        .ok_or_else(|| anyhow!("task should exist"))?;
-    assert_eq!(wait_result.reason, BackgroundTaskWaitReason::Finished);
-
-    // Give the watchdog time to notice the terminal status and exit.
-    sleep(Duration::from_secs(30)).await;
-    while let Ok(event) = bus_rx.try_recv() {
-        if let BusEvent::BackgroundTaskStalled(event) = event {
-            assert_ne!(
-                event.task_id, info.task_id,
-                "watchdog must not fire for a task that finished within its window"
-            );
-        }
-    }
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
-async fn disarm_stall_watchdog_clears_state() -> Result<()> {
-    let tmp = tempdir()?;
-    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
-
-    let info = manager
-        .spawn_with_notify(
-            "bash",
-            None,
-            "session-stall-disarm",
-            false,
-            false,
-            |_output_path| async move {
-                sleep(Duration::from_secs(3600)).await;
-                Ok(TaskResult::completed(Some(0)))
-            },
-        )
-        .await;
-
-    manager
-        .arm_stall_watchdog(&info.task_id, 45)
-        .await
-        .ok_or_else(|| anyhow!("watchdog should arm"))?;
-    assert!(manager.disarm_stall_watchdog(&info.task_id).await);
-
-    let status = manager
-        .status(&info.task_id)
-        .await
-        .ok_or_else(|| anyhow!("status should exist"))?;
-    assert_eq!(status.stall_wake_seconds, None);
-
-    manager.cancel(&info.task_id).await?;
-    Ok(())
-}
-
 #[tokio::test]
 async fn sweep_counts_tasks_and_skips_settled_files() -> Result<()> {
     let tmp = tempdir()?;
@@ -1071,5 +953,75 @@ async fn sweep_counts_tasks_and_skips_settled_files() -> Result<()> {
     std::fs::remove_file(&info.status_file)?;
     assert_eq!(manager.sweep().await, 0);
     assert!(manager.settled.lock().await.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn reload_grace_lets_short_tasks_finish_and_redelivers_completion() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+
+    let info = manager
+        .spawn_with_notify(
+            "codemode",
+            None,
+            "session-reload-grace",
+            true,
+            true,
+            |_output_path| async move {
+                sleep(Duration::from_millis(200)).await;
+                Ok(TaskResult::completed(Some(0)))
+            },
+        )
+        .await;
+
+    let aborted = manager
+        .abort_live_tasks_for_reload_with_grace(Duration::from_secs(5))
+        .await;
+    assert_eq!(
+        aborted, 0,
+        "a task finishing within the grace window is not aborted"
+    );
+
+    let status = manager
+        .status(&info.task_id)
+        .await
+        .ok_or_else(|| anyhow!("status should exist"))?;
+    assert_eq!(status.status, BackgroundTaskStatus::Completed);
+
+    let pending = manager
+        .take_reload_pending_completions("session-reload-grace")
+        .await;
+    assert_eq!(pending.len(), 1, "completion must survive the reload");
+    assert_eq!(pending[0].task_id, info.task_id);
+    assert_eq!(pending[0].status, BackgroundTaskStatus::Completed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reload_grace_does_not_wait_for_selfdev_tasks() -> Result<()> {
+    let tmp = tempdir()?;
+    let manager = BackgroundTaskManager::with_output_dir(tmp.path().to_path_buf());
+    manager
+        .spawn_with_notify(
+            "selfdev-build",
+            None,
+            "session-reload-selfdev",
+            false,
+            false,
+            |_output_path| async move {
+                sleep(Duration::from_secs(60)).await;
+                Ok(TaskResult::completed(Some(0)))
+            },
+        )
+        .await;
+    let started = std::time::Instant::now();
+    assert_eq!(
+        manager
+            .abort_live_tasks_for_reload_with_grace(Duration::from_secs(30))
+            .await,
+        1
+    );
+    assert!(started.elapsed() < Duration::from_secs(10));
     Ok(())
 }

@@ -1,18 +1,15 @@
 use super::response_recovery::MalformedToolCallInfo;
-use super::*;
-
 use super::streaming::StreamUsageRecorder;
-
+use super::*;
 #[path = "tool_handoff.rs"]
 mod tool_handoff;
 pub(super) use tool_handoff::execute_with_background;
 use tool_handoff::{
     auto_background_allowed, incomplete_turn_stop, reload_interrupted_tool_result,
-    wait_for_tool_handoff,
+    send_bash_handoff, wait_for_tool_handoff,
 };
 #[path = "stream_request_preparation.rs"]
 mod stream_request_preparation;
-
 impl Agent {
     pub(super) async fn run_turn_streaming_mpsc(
         &mut self,
@@ -44,7 +41,6 @@ impl Agent {
         let mut empty_post_tool_continuations = 0u32;
         let mut fable_guardrail_reconsiderations = 0u32;
         let mut consecutive_malformed_tool_rounds = 0u32;
-
         loop {
             // Never open a new provider request after a cancel. Several paths
             // `continue` this loop (compaction retry, incomplete/stranded
@@ -979,6 +975,7 @@ impl Agent {
                             tool_name.clone(),
                             ToolCall::normalize_input_to_object(input),
                             ctx,
+                            self.soft_interrupt_queue.clone(),
                         )
                         .await;
                         if tool_result.is_err() {
@@ -1567,19 +1564,18 @@ impl Agent {
                 }
                 let tool_start = Instant::now();
 
-                // Spawn independently so automatic and Alt+B handoffs keep it running.
-                let registry_clone = self.registry.clone();
-                let tool_name_for_spawn = tc.name.clone();
-                let tool_input_for_spawn = tc.input.clone();
-                let tool_handle =
-                    crate::runtime_activity::spawn_session(&self.session.id, async move {
-                        registry_clone
-                            .execute(&tool_name_for_spawn, tool_input_for_spawn, ctx)
-                            .await
-                    })
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("Session transfer in progress; tool not accepted")
-                    })?;
+                let foreground = tool_handoff::requires_receipt(self.session_id(), &tc.name);
+                // Spawn independently so eligible Alt+B handoffs keep running.
+                let tool_handoff::SpawnedTool {
+                    handle: mut tool_handle,
+                    bash_handoff,
+                } = tool_handoff::spawn_tool(
+                    self.registry.clone(),
+                    &tc.name,
+                    tc.input.clone(),
+                    ctx,
+                    foreground,
+                )?;
 
                 // Reset background signal before waiting
                 self.background_tool_signal.reset();
@@ -1589,41 +1585,50 @@ impl Agent {
                 let bg_signal = self.background_tool_signal.clone();
                 let shutdown_signal = self.graceful_shutdown.clone();
                 let foreground_budget = tool_handoff::foreground_budget();
-                let allow_reload_handoff = tc.name == "bash";
-                let tool_result;
-                let mut automatic_background = false;
-                let mut tool_handle = tool_handle;
-                let running_tool_guard =
-                    crate::running_tool_registry::register(self.session_id(), &tc.id, &tc.name);
-                tokio::select! {
+                let allow_background = !foreground && auto_background_allowed(&tc.name, &tc.input);
+                let waiting = !foreground && tool_handoff::is_bg_wait(&tc.name, &tc.input);
+                let mut handoff_reason = String::new();
+                let running_tool_guard = (!foreground).then(|| {
+                    crate::running_tool_registry::register(self.session_id(), &tc.id, &tc.name)
+                });
+                let mut tool_result = tokio::select! {
                     biased;
-                    res = &mut tool_handle => {
-                        tool_result = Some(match res {
-                            Ok(r) => r,
-                            Err(e) => Err(anyhow::anyhow!("Tool task panicked: {}", e)),
-                        });
+                    res = &mut tool_handle => Some(tool_handoff::joined_tool(res)),
+                    _ = shutdown_signal.notified(), if foreground => {
+                        tool_handle.abort();
+                        Some(Err(anyhow::anyhow!(
+                            "Tool wait interrupted before its receipt arrived."
+                        )))
                     }
-                    automatic = wait_for_tool_handoff(&bg_signal, &shutdown_signal, auto_background_allowed(&tc.name, &tc.input), foreground_budget) => {
-                        automatic_background = automatic;
-                        if self.is_graceful_shutdown() && allow_reload_handoff {
-                            tool_result = match tokio::time::timeout(
-                                Duration::from_millis(750),
-                                &mut tool_handle,
-                            )
-                            .await
-                            {
-                                Ok(res) => Some(match res {
-                                    Ok(r) => r,
-                                    Err(e) => Err(anyhow::anyhow!("Tool task panicked: {}", e)),
-                                }),
-                                Err(_) => None,
-                            };
+                    automatic = wait_for_tool_handoff(&bg_signal, &shutdown_signal, allow_background, foreground_budget), if !foreground => {
+                        handoff_reason = if automatic {
+                            tool_handoff::automatic_handoff_reason(foreground_budget)
                         } else {
-                            tool_result = None;
+                            "by the user".to_string()
+                        };
+                        None
+                    }
+                    _ = tool_handoff::user_prompt(self.session_id(), &self.soft_interrupt_queue), if allow_background || waiting => {
+                        if allow_background {
+                            handoff_reason = tool_handoff::PROMPT_REASON.to_string();
+                            None
+                        } else {
+                            Some(Ok(tool_handoff::stop_wait(&tool_handle)))
                         }
                     }
                 };
                 drop(running_tool_guard);
+
+                if tool_result.is_none()
+                    && let Some(request) = bash_handoff
+                {
+                    if !self.is_graceful_shutdown() {
+                        send_bash_handoff(request, std::mem::take(&mut handoff_reason));
+                        self.background_tool_signal.reset();
+                    }
+                    tool_result =
+                        tool_handoff::join_bash_handoff(&mut tool_handle, &shutdown_signal).await;
+                }
 
                 self.unlock_tools_if_needed(&tc.name);
                 let tool_elapsed = tool_start.elapsed();
@@ -1762,19 +1767,14 @@ impl Agent {
                             &self.session.id,
                             true,
                             false,
-                            tool_handle,
+                            tool_handle.detach(),
                         )
                         .await;
 
-                    let reason = if automatic_background {
-                        tool_handoff::automatic_handoff_reason(foreground_budget)
-                    } else {
-                        "by the user".to_string()
-                    };
                     let bg_msg = format!(
                         "Tool '{}' was moved to background {} (task_id: {}).\n\n{}",
                         tc.name,
-                        reason,
+                        handoff_reason,
                         bg_info.task_id,
                         crate::tool::BACKGROUND_WAIT_GUIDANCE
                     );

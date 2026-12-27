@@ -1010,3 +1010,16 @@ mod tests {
         assert!(!update_active_todo_batch_progress(&mut items, &progress));
     }
 }
+
+/// Publish completions persisted before an exec reload once the session resumes.
+pub(super) fn publish_reload_completions(session_id: String) {
+    tokio::spawn(async move {
+        let pending = crate::background::global()
+            .take_reload_pending_completions(&session_id)
+            .await;
+        for completed in pending {
+            crate::bus::Bus::global()
+                .publish(crate::bus::BusEvent::BackgroundTaskCompleted(completed));
+        }
+    });
+}

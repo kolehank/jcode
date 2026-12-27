@@ -9,28 +9,12 @@ static WAITS: LazyLock<Mutex<HashMap<String, Vec<Wait>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static CHANGES: LazyLock<tokio::sync::watch::Sender<u64>> =
     LazyLock::new(|| tokio::sync::watch::channel(0).0);
-
-/// Subscribers observe entry and cleanup without waiting for another tool event.
-pub fn subscribe_changes() -> tokio::sync::watch::Receiver<u64> {
-    CHANGES.subscribe()
-}
-
-pub fn session_ids() -> Vec<String> {
-    WAITS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .keys()
-        .cloned()
-        .collect()
-}
-
 // Keep independent channels so another session cannot overwrite an unobserved
 // notification. Entries without foreground subscribers are pruned on access.
 static USER_INPUT: LazyLock<Mutex<HashMap<String, tokio::sync::watch::Sender<u64>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Wakes foreground waits in `session_id` because the user sent a message.
-/// A blocking wait must not hold user input hostage until it times out.
 pub fn notify_user_input(session_id: &str) {
     let mut channels = USER_INPUT.lock().unwrap_or_else(|e| e.into_inner());
     channels.retain(|_, sender| sender.receiver_count() > 0);
@@ -53,6 +37,20 @@ pub fn user_input_arrived(session_id: &str) -> impl std::future::Future<Output =
             std::future::pending::<()>().await;
         }
     }
+}
+
+/// Subscribers observe entry and cleanup without waiting for another tool event.
+pub fn subscribe_changes() -> tokio::sync::watch::Receiver<u64> {
+    CHANGES.subscribe()
+}
+
+pub fn session_ids() -> Vec<String> {
+    WAITS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .keys()
+        .cloned()
+        .collect()
 }
 
 fn notify_change() {
