@@ -1,0 +1,3 @@
+[
+  "# jcode v1.0.10\n\n**Upstream sync wave: security, provider resilience and resource bounds.** QuickJS bindings clear RUSTSEC-2026-0709 and recursive shell searches of private agent state are refused. OpenAI/OpenRouter/Azure streams keep terminal causes and honor cancellation, Anthropic retries pre-header H2 failures over HTTP/1.1, background Bash reports real exit status and survives handoffs/reloads, Code Mode drains receipts early, compaction uses a soft cap, and memory/credit reservations are bounded.\n\nDownload: <https://github.com/kolehank/jcode/releases/tag/v1.0.10>"
+]
