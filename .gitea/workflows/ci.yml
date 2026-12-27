@@ -79,7 +79,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 .gitea/scripts/run_with_timeout.py 300 \
+          python3 .gitea/scripts/run_with_timeout.py 900 \
             "$(rustup which cargo)" metadata --locked --format-version 1 > /dev/null
           git diff --exit-code -- Cargo.lock
 
