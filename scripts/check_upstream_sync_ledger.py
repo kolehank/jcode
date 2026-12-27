@@ -107,6 +107,7 @@ def main() -> int:
             sha, subject, body = (record.split("\x1f") + ["", ""])[:3]
             if not subject.strip().lower().startswith("sync:"):
                 continue
+            body = re.sub(r"\b[0-9a-f]{7,40}\.{2,3}[0-9a-f]{7,40}\b", "", body)
             for token in re.findall(r"\b([0-9a-f]{9})\b", body):
                 if token in seen:
                     continue
