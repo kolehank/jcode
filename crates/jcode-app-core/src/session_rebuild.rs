@@ -81,14 +81,67 @@ fn rebuild_reload_candidate(repo_dir: &Path, is_selfdev: bool) -> PathBuf {
 fn exec_rebuilt_session(exe: &Path, session_id: &str, cwd: &Path, is_selfdev: bool) -> Result<()> {
     crate::env::set_var("JCODE_RESUMING", "1");
 
+    let mut cmd = rebuilt_session_command(exe, session_id, cwd, is_selfdev);
+    let err = crate::platform::replace_process(&mut cmd);
+
+    Err(anyhow::anyhow!("Failed to exec {:?}: {}", exe, err))
+}
+
+fn rebuilt_session_command(
+    exe: &Path,
+    session_id: &str,
+    cwd: &Path,
+    is_selfdev: bool,
+) -> ProcessCommand {
     let mut cmd = ProcessCommand::new(exe);
     if is_selfdev {
         cmd.arg("self-dev");
     }
-    cmd.arg("--resume").arg(session_id).current_dir(cwd);
-    let err = crate::platform::replace_process(&mut cmd);
+    // 固定当前本地 daemon socket，避免 rebuild 后落回默认 runtime。
+    let socket = crate::server::socket_path();
+    cmd.arg("--resume")
+        .arg(session_id)
+        .env("JCODE_SOCKET", socket)
+        .current_dir(cwd);
+    cmd
+}
 
-    Err(anyhow::anyhow!("Failed to exec {:?}: {}", exe, err))
+#[cfg(test)]
+mod runtime_mode_tests {
+    use super::*;
+
+    #[test]
+    fn rebuild_keeps_explicit_runtime_and_resume_target() {
+        let _lock = crate::storage::lock_test_env();
+        let previous = std::env::var_os("JCODE_SOCKET");
+        let socket = PathBuf::from("rebuild-runtime.sock");
+        crate::env::set_var("JCODE_SOCKET", &socket);
+        for selfdev in [false, true] {
+            let command = rebuilt_session_command(
+                Path::new("jcode"),
+                "local-session",
+                Path::new("."),
+                selfdev,
+            );
+            let args: Vec<_> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy())
+                .collect();
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["--resume", "local-session"])
+            );
+            assert!(command.get_envs().any(|(key, value)| {
+                key == "JCODE_SOCKET" && value == Some(socket.as_os_str())
+            }));
+            assert_eq!(args.iter().any(|arg| arg == "self-dev"), selfdev);
+        }
+        if let Some(previous) = previous {
+            crate::env::set_var("JCODE_SOCKET", previous);
+        } else {
+            crate::env::remove_var("JCODE_SOCKET");
+        }
+    }
 }
 
 fn run_background_session_rebuild(session_id: String) {

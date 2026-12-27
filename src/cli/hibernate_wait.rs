@@ -21,8 +21,11 @@ pub fn waiter_command(session_id: &str) -> std::io::Result<std::process::Command
     if jcode_selfdev_types::client_selfdev_requested() {
         cmd.arg("self-dev");
     }
+    // hibernation 前后必须连接同一个本地 daemon socket。
+    let socket = crate::server::socket_path();
     cmd.arg("--resume")
         .arg(session_id)
+        .env("JCODE_SOCKET", socket)
         .env(WAIT_ENV, "1")
         .env("JCODE_RESUMING", "1")
         .current_dir(std::env::current_dir()?);
@@ -41,6 +44,39 @@ pub fn run() -> anyhow::Result<()> {
         .env("JCODE_RELOAD_FAST_START", "1");
     let err = crate::platform::replace_process(&mut cmd);
     Err(anyhow::anyhow!("failed to resume after hibernation: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hibernate_waiter_preserves_runtime_mode() {
+        let _lock = crate::storage::lock_test_env();
+        let previous = std::env::var_os("JCODE_SOCKET");
+        let socket = std::path::PathBuf::from("hibernate-runtime.sock");
+        crate::env::set_var("JCODE_SOCKET", &socket);
+        let command = super::waiter_command("hibernate-session").unwrap();
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--resume", "hibernate-session"])
+        );
+        assert!(
+            command
+                .get_envs()
+                .any(|(key, value)| { key == "JCODE_SOCKET" && value == Some(socket.as_os_str()) })
+        );
+        assert!(command.get_envs().any(|(key, value)| {
+            key == super::WAIT_ENV && value == Some(std::ffi::OsStr::new("1"))
+        }));
+        if let Some(previous) = previous {
+            crate::env::set_var("JCODE_SOCKET", previous);
+        } else {
+            crate::env::remove_var("JCODE_SOCKET");
+        }
+    }
 }
 
 fn draw_notice() {
