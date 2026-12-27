@@ -17,12 +17,12 @@
 | `deferred` | 评估过但暂缓，留档以便跟踪 |
 | `referenced` | 仅出现在 commit message 引用中，未同步 |
 
-## 统计（99 条上游提交引用）
+## 统计（136 条上游提交引用）
 
 | 状态 | 数量 |
 |---|---|
-| `picked` | 82 |
-| `adapted` | 10 |
+| `picked` | 90 |
+| `adapted` | 39 |
 | `reverted` | 2 |
 | `deferred` | 4 |
 | `referenced` | 1 |
@@ -245,9 +245,116 @@
 | `36df51ffb` | 2026-12-17 | Prefer AgentGrep for repository searches and filter large results in Code Mode | picked |  |
 | `78c18a2a7` | 2026-12-17 | test(tui): isolate live batch layout checks from release headlines | picked |  |
 
+### `a454ad25a` — PR #2 同步 A1：QuickJS RUSTSEC-2026-0709 升级与台账窗口校验（2026-12-27，2 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `2c7d17de4` | 2026-12-24 | fix(codemode): upgrade QuickJS bindings for RUSTSEC-2026-0709 | picked |  |
+| `647ceb86e` | 2026-12-25 | Handle QuickJS queued-job errors after the 0.15 bindings upgrade | adapted | fork 旧 engine.rs 只补 queued-job 错误包装，未含上游 host_tasks 排空逻辑（5fe7f2f6a） |
+
+### `81a9e4751` — PR #3 同步 A2：禁止递归 shell 搜索私有 agent state（2026-12-27，1 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `5ac921b87` | 2026-12-23 | Refuse recursive shell grep and rg over agent state before dispatch | adapted | 用 `dirs::home_dir()`/`std::env::var_os` 替代 fork 未引入的 `jcode_env` API（3f7247379） |
+
+### `3a21b2a56` — PR #4 同步 A6：OpenAI-compatible URL query 与模型目录（2026-12-27，1 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `2e1f90972` | 2026-12-26 | Join compatible chat and catalog routes before URL query values | adapted | 冲突解决仅空白行差异，语义按整提交落盘（be99db852） |
+
+### `fd9422b8f` — PR #5 同步 A10：OpenAI 工具调用链保留与 strict schema 可空枚举（2026-12-27，2 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `8ae96f8ae` | 2026-12-18 | Keep completed OpenAI tool calls after commentary on the warm response chain | picked |  |
+| `0f4bb6e26` | 2026-12-22 | Allow JSON null for optional enums in strict OpenAI tool schemas | picked |  |
+
+### `01e094e20` — PR #6 同步 B8 clean 子集：模型 fallback 与 transient access（2026-12-27，2 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `1d6a3e5b5` | 2026-12-04 | Keep selected model on transient model-access check failures | adapted | B8 干净子集；`is_transient_model_access_message` 按文件预算拆到 `model_access.rs`（a32fc4043），跳过冲突的 routing/catalog 两条 |
+| `b765cb66b` | 2026-12-12 | Rank newer GPT flagships ahead of the catalog default on fallback | adapted | B8 干净子集；测试中 serverless 场景改为 OpenAI 路由（d6ed6a58b） |
+
+### `8fe702d21` — PR #7 同步 B5 clean 子集：会话负载共享与终端/搜索内存边界（2026-12-27，3 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `8e8bd8e41` | 2026-12-19 | Share repeated local session payloads across fork reloads and bound raw parsing memory | adapted | B5 干净子集；fork 以 `WeakSharedContent` 弱引用索引实现共享并补 `PartialEq`（9a92e3145），跳过冲突两条 |
+| `d0872825e` | 2026-12-22 | Bound retained terminal frame capacity across resizes | adapted | B5 干净子集；用 `terminal.buffers[1 - terminal.current]` 替代 fork ratatui 缺失的 `previous_buffer()`（472022afe） |
+| `d5221c994` | 2026-12-24 | Stream search-index warmup instead of retaining entire lowercase transcripts | adapted | B5 干净子集；UTF-8/tail 写法改为 fork 兼容的 match/`unwrap_or("")`（8b1ccdb27） |
+
+### `116530122` — PR #8 同步 A7：OpenRouter 配额失败与输出预留（2026-12-27，4 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `880253acd` | 2026-12-17 | Distinguish provider quota failures and bound OpenRouter output reservations | adapted | 用本地 `terminal_error_body_marker` 替代尚未引入的 `recovery::turn_stop`，保留首 POST 402 保守重试（93ae2afbc） |
+| `412f97eec` | 2026-12-21 | Bound unquoted OpenRouter credit reservations and explain input rejections | adapted | 适配本地 terminal marker 与 match 解析，配额测试改用 fork 的 `ConnectionPhase`/本地 marker 断言（025e56d59） |
+| `575531fd1` | 2026-12-21 | Honor explicit OpenRouter token quotes with credit-source metadata | picked |  |
+| `fb20af00f` | 2026-12-23 | Keep compatible provider server-error hints accurate for a single attempt | picked |  |
+
+### `4ccc50a20` — PR #9 同步 A12：compaction soft cap 与模型硬窗口分离（2026-12-27，1 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `8c6f90238` | 2026-12-04 | compaction: treat max_context_tokens as soft cap; hard compact only near model window | adapted | 为满足文件预算把 context usage 拆到 `compaction_context_usage.rs`，测试挪到 `compaction_tests_additional_tests.rs`（dc0f01040） |
+
+### `dcd4cac2d` — PR #10 同步 A11：Code Mode receipts 排空与用户输入分 session 唤醒（2026-12-27，3 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `36d3928b5` | 2026-12-01 | End blocking bg waits early when the user sends a message | picked |  |
+| `bf443343f` | 2026-12-01 | fix(wait): preserve user input notifications independently per session | picked |  |
+| `0f34586af` | 2026-12-17 | fix(codemode): drain pending tool receipts when promises settle early | adapted | 手工重写 Dispatch 计数/状态与 receipts 排空，`UnknownToolOutcome` 落到 fork `remote_exec.rs`（8b2da540e） |
+
+### `9090732b7` — PR #11 同步 A8：Anthropic pre-header H2 回退与 HTTP/1 压缩（2026-12-27，2 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `f8f34fb98` | 2026-12-02 | Retry Anthropic pre-header H2 keepalive failures over HTTP/1.1 | adapted | 发送失败分支改为 `drop(tx.send(...).await)` 适配 fork 写法（4bf9bc2a0） |
+| `c9d6ea1a2` | 2026-12-03 | Compress eligible Anthropic HTTP/1 fallback retries in auto mode | picked |  |
+
+### `b45e52bfa` — PR #12 同步 A9：reload env overlay 与 runtime mode 固定（2026-12-27，2 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `aa4993e52` | 2026-12-04 | reload: exec'd replacement process inherits env overlay (JCODE_RESUMING was dropped, causing 'No session found' after reload) | adapted | fork 无 `jcode_env` overlay，改为遍历 `std::env::vars_os` 并调整 env 测试隔离（58603e32f） |
+| `f90aa0237` | 2026-12-05 | fix: pin runtime mode during rebuild and hibernation | adapted | 去掉 serverless_client 依赖，改为固定本地 daemon `JCODE_SOCKET` 并补测试（b43eebc30） |
+
+### `967ce936f` — PR #13 同步 A4：后台 Bash 退出状态、任务 ID 与 reload 生命周期（2026-12-27，6 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `1a14f2c95` | 2026-11-27 | Deliver reload-interrupted background task wakes and surface terminal status in bg tail/poke | adapted | 手工接入 `background/reload.rs`、server pending completions 与 bg 终态头（7e7fc37f1） |
+| `2e023ff4f` | 2026-12-05 | Give in-process background tasks a grace period before reload aborts them | adapted | 适配 fork reload pending 读写与错误日志，保留 2s 宽限与去重（cb89316af） |
+| `4b0dd7350` | 2026-12-23 | Require complete task snapshots before reporting multi-wait completion | adapted | 把快照等待落在 `bg.rs` 的 `wait_snapshot`/`outcome_unknown`，测试适配 polling wait（f0553ef05） |
+| `264c08055` | 2026-12-23 | Distinguish output-only Bash completion from a successful exit | adapted | 状态渲染拆到 `bg_status.rs`，补 `TaskResult::adopted` 处理无 exit 输出（94d7d00a8） |
+| `f059b0cc7` | 2026-12-25 | Keep one Bash task and its exit receipt across agent handoffs | adapted | 语义合并 A11/A5：拆 `bash_handoff.rs`、保留分 session 唤醒与 handoff 流程，测试拆分（ebe8da938） |
+| `85cf65b92` | 2026-12-26 | Publish background completions from the final status snapshot | adapted | 把 `completion_preview` 移入 `background/model.rs`，保留 fork wake/outcome_unknown 语义（4e2b7179d） |
+
+### `070109e01` — PR #14 同步 A3：provider 流式终止原因与消费者取消语义（2026-12-27，4 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `e4e6e28b5` | 2026-12-13 | Preserve the OpenAI SSE transport cause instead of repeating Stream error | adapted | 失败类型拆到 `stream_failure.rs`，补 `truncated_transport_cause.rs` 并保留 stream cause 包装（e9ba110f3） |
+| `522fc7241` | 2026-12-14 | Carry terminal causes through escaped provider errors and share cancellation at transport waits | adapted | recovery 契约落在 `jcode-message-types/recovery.rs`（无新 `jcode-tool-types` crate），手工适配 retry_after/attempt_tracker/failover/transport（58682cd53） |
+| `e25fbfb4b` | 2026-12-14 | Preserve terminal OpenAI causes across HTTP, handshake, control frames and persistent continuations | adapted | 适配 `stream_failure.rs`/`retry_after_body`，测试拆分并省略日志正文（d01ef567b） |
+| `d74247567` | 2026-12-14 | Honor shared terminal envelopes and consumer cancellation in OpenRouter and Azure streams | adapted | 改用 `jcode_message_types::recovery`，补齐 `wait_to_retry` 与 Azure 嵌套 stop 测试（9bd7592c4） |
+
+### `616758607` — PR #15 同步 A5：禁止旧 retry、5xx 与多 viewer 触发重复 turn（2026-12-28，4 条）
+
+| 上游提交 | 上游日期 | 主题 | 状态 | 备注 |
+|---|---|---|---|---|
+| `7243e9163` | 2026-12-18 | Cancel outstanding model retries when a peer starts a new turn | adapted | 扩展到 fork harness API/SDK 的 `peer_user_message` 协议并升 API minor 12，BridgeState 翻译拆到 `translate_peer.rs`（2a889715b） |
+| `019768acf` | 2026-12-21 | Keep typed provider overloads out of network rollback after output | adapted | 剥离 serverless-only 测试与 native transport 改动，网络恢复测试拆到独立模块（c83fa8290） |
+| `402689883` | 2026-12-23 | Give only one simultaneous viewer the saved composer on reload | adapted | 认领逻辑抽到 `state_ui_storage::claim_reload_input_file`，测试挪到 `remote_startup_input_03/part_02.rs`（8660abeee） |
+| `1797b6750` | 2026-12-23 | Stop automatic whole-turn resends on terminal worker provider 5xx responses | adapted | 自动 reload loop guard 拆到 `server_events_autoreload.rs`，新增 stop/resend 辅助并拆测试模块（3887adadc） |
+
 ## 快照
 
-- 台账更新：2026-12-18（新增批次 `5b758b3f2`）
-- fork 最新同步批次：`5b758b3f2`
-- 上游 `upstream/master`：`517fc6656`
-- `master..upstream/master` = 1414（其中 92 条是上表 `picked`/`adapted` 的上游提交，其余为未同步的功能链）
+- 台账更新：2026-12-28（新增方案二 14 个同步 PR：#2–#15）
+- fork 最新同步批次：`616758607`（PR #15，A5）
+- 上游 `upstream/master`：`f1258d1c3`（2026-12-27 报告实时快照）
+- `master..upstream/master` = 2352（其中 129 条是上表 `picked`/`adapted` 的上游提交，其余为未同步的功能链）
