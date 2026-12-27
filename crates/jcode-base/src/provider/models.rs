@@ -7,6 +7,8 @@ mod catalog;
 mod catalog_refresh;
 #[path = "model_catalog_service.rs"]
 mod catalog_service;
+#[path = "model_access.rs"]
+mod model_access;
 use catalog_refresh::note_openai_model_catalog_refresh_attempt_for_scope;
 pub use catalog_refresh::{
     begin_anthropic_model_catalog_refresh, begin_anthropic_model_catalog_refresh_for_scope,
@@ -17,6 +19,7 @@ pub use catalog_refresh::{
     should_refresh_anthropic_model_catalog_for_scope, should_refresh_openai_model_catalog,
     should_refresh_openai_model_catalog_for_scope,
 };
+pub use model_access::is_transient_model_access_message;
 
 use anyhow::Result;
 #[cfg(test)]
@@ -493,7 +496,9 @@ pub fn model_availability_for_scope(scope: &str, model: &str) -> AccountModelAva
         };
     }
 
-    if let Some(runtime) = runtime_model_unavailability(scope, model) {
+    if let Some(runtime) = runtime_model_unavailability(scope, model)
+        && !is_transient_model_access_message(&runtime.reason.to_ascii_lowercase())
+    {
         return AccountModelAvailability {
             state: AccountModelAvailabilityState::Unavailable,
             reason: Some(runtime.reason),
