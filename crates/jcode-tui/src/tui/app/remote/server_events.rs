@@ -23,8 +23,7 @@ fn allow_runtime_identity_mismatch() -> bool {
 #[path = "server_events_autoreload.rs"]
 mod auto_reload;
 pub(super) use auto_reload::{
-    auto_reload_loop_guard_tripped, auto_reload_loop_guard_tripped_at,
-    clear_auto_reload_loop_guard, format_next_auto_reload_loop_guard, record_auto_reload_attempt,
+    auto_reload_loop_guard_tripped, clear_auto_reload_loop_guard, record_auto_reload_attempt,
 };
 
 /// Parse a jcode version string into an orderable `(major, minor, patch)`, but
