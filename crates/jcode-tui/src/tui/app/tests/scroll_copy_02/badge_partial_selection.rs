@@ -134,6 +134,8 @@ fn test_partial_drag_inside_raw_latex_copies_only_highlighted_text() {
 #[test]
 fn test_multi_line_drag_inside_code_block_copies_only_highlighted_lines() {
     let _render_lock = scroll_render_test_lock();
+    let _changelog =
+        crate::tui::ui::header::scoped_unseen_changelog_entries_override_for_tests(Vec::new());
     let clipboard = CapturedClipboard::new();
     let (mut app, mut terminal) = create_copy_test_app();
     let screen = render_and_snap(&app, &mut terminal);

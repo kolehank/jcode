@@ -30,12 +30,20 @@ pub(crate) fn auto_reload_loop_guard_tripped_at(raw: Option<&str>, now_secs: u64
         })
 }
 
+#[allow(clippy::manual_ok_err)]
+fn auto_reload_loop_guard_env() -> Option<String> {
+    match std::env::var(AUTO_RELOAD_LOOP_GUARD_ENV) {
+        Ok(value) => Some(value),
+        Err(_) => None,
+    }
+}
+
 pub(crate) fn record_auto_reload_attempt() {
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let prev = std::env::var(AUTO_RELOAD_LOOP_GUARD_ENV).ok();
+    let prev = auto_reload_loop_guard_env();
     let next = format_next_auto_reload_loop_guard(prev.as_deref(), now_secs);
     crate::env::set_var(AUTO_RELOAD_LOOP_GUARD_ENV, next);
 }
@@ -45,7 +53,7 @@ pub(crate) fn auto_reload_loop_guard_tripped() -> bool {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let raw = std::env::var(AUTO_RELOAD_LOOP_GUARD_ENV).ok();
+    let raw = auto_reload_loop_guard_env();
     auto_reload_loop_guard_tripped_at(raw.as_deref(), now_secs)
 }
 
