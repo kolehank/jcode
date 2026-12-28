@@ -1,0 +1,26 @@
+{
+  "version": "1.0.11",
+  "date": "2026-12-28",
+  "title": "Upstream sync wave: QuickJS security, provider resilience and resource bounds",
+  "highlights": [
+    "Security: QuickJS bindings are upgraded for RUSTSEC-2026-0709 (with queued-job error handling after the 0.15 upgrade), and recursive shell grep/rg over private agent state is refused before dispatch",
+    "Provider resilience: OpenAI-compatible URLs join routes before query values and strict tool schemas accept JSON null for optional enums; OpenAI, OpenRouter and Azure streams keep terminal error causes and honor consumer cancellation; Anthropic retries pre-header H2 keepalive failures over HTTP/1.1 and compresses eligible HTTP/1 fallback retries",
+    "Background Bash and Code Mode: background tasks report real exit status and keep their task ID and exit receipt across agent handoffs, reload-interrupted tasks deliver wakes, Code Mode drains pending tool receipts when promises settle early, and user input ends blocking background waits"
+  ],
+  "improvements": [
+    "OpenRouter distinguishes provider quota failures from other errors, honors explicit token quotes with credit-source metadata, bounds unquoted credit and output reservations, and explains input rejections",
+    "Compaction treats max_context_tokens as a soft cap and only hard-compacts near the model window",
+    "A reloaded process inherits the environment overlay (so JCODE_RESUMING is kept and reloads no longer fail with 'No session found'), and runtime mode stays pinned during rebuild and hibernation",
+    "Duplicate turns are guarded: outstanding model retries are cancelled when a peer starts a new turn, typed provider overloads stay out of network rollback after output, only one simultaneous viewer claims the saved composer on reload, and terminal worker provider 5xx responses stop automatic whole-turn resends",
+    "Memory stays bounded by sharing repeated local session payloads across fork reloads, bounding raw parsing memory and terminal frame capacity across resizes, and streaming search-index warmup instead of retaining entire lowercase transcripts",
+    "Model fallback keeps the selected model on transient model-access check failures and ranks newer GPT flagships ahead of the catalog default",
+    "The warm OpenAI response chain keeps completed tool calls after commentary, and compatible provider server-error hints stay accurate for a single attempt",
+    "The upstream sync ledger now records 136 upstream commit references (scheme-two PRs #2–#15) and its checker ignores window range endpoints",
+    "CI and dependency maintenance: vendored ratatui deprecated attributes gained missing since versions, Rust 1.101 clippy and warning-budget issues were cleared, and the optional Linux jcode-voice D-Bus client was upgraded from zbus 5.19 to 6.9 to clear RUSTSEC-2026-0724"
+  ],
+  "fixes": [
+    "Background Bash completion now distinguishes output-only completion from a successful exit, requires complete task snapshots before multi-wait completion, and publishes completions from the final status snapshot",
+    "In-process background tasks get a grace period before reload aborts them, and terminal status shows up in background tail and poke output",
+    "Code Mode and wait notifications preserve user input notifications independently per session"
+  ]
+}
